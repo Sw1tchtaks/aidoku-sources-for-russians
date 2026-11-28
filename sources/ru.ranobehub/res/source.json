@@ -2,12 +2,15 @@
 	"info": {
 		"id": "ru.ranobehub",
 		"name": "RanobeHub",
-		"version": 2,
+		"version": 3,
 		"url": "https://ranobehub.org",
 		"contentRating": 1,
 		"languages": ["ru"]
 	},
 	"listings": [
-		{"id": "popular", "name": "Каталог"}
+		{"id": "popular", "name": "Популярное"},
+		{"id": "updated", "name": "Последние обновления"},
+		{"id": "rating", "name": "Высокий рейтинг"},
+		{"id": "new", "name": "Новинки"}
 	]
 }

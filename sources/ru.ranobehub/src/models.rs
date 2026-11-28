@@ -5,387 +5,279 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::Deserialize;
 
-const SITE_URL: &str = "https://ranobehub.org";
+pub const SITE_URL: &str = "https://ranobehub.org";
 
 fn prefer_english() -> bool {
 	defaults_get::<bool>("preferEnglishTitles").unwrap_or(false)
 }
 
-#[derive(Deserialize)]
-pub struct Names {
-	#[serde(default)]
-	pub rus: Option<String>,
-	#[serde(default)]
-	pub eng: Option<String>,
-}
-
-impl Names {
-	pub fn pick(&self, fallback: &str) -> String {
-		let prefer_en = prefer_english();
-		let primary = if prefer_en {
-			self.eng.as_deref()
-		} else {
-			self.rus.as_deref()
-		};
-		let secondary = if prefer_en {
-			self.rus.as_deref()
-		} else {
-			self.eng.as_deref()
-		};
-		primary
-			.filter(|s| !s.is_empty())
-			.or(secondary)
-			.map(|s| s.to_string())
-			.unwrap_or_else(|| fallback.to_string())
+pub fn absolutize(url: &str) -> String {
+	let trimmed = url.trim();
+	if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+		trimmed.to_string()
+	} else if let Some(rest) = trimmed.strip_prefix("//") {
+		format!("https://{rest}")
+	} else if trimmed.starts_with('/') {
+		format!("{SITE_URL}{trimmed}")
+	} else {
+		format!("{SITE_URL}/{trimmed}")
 	}
 }
 
-#[derive(Deserialize)]
-pub struct Poster {
-	#[serde(default)]
-	pub big: Option<String>,
-	#[serde(default)]
-	pub medium: Option<String>,
-	#[serde(default)]
-	pub small: Option<String>,
-}
-
-impl Poster {
-	pub fn best_url(&self) -> Option<String> {
-		self.medium
-			.clone()
-			.or_else(|| self.big.clone())
-			.or_else(|| self.small.clone())
+pub fn parse_status(status: Option<&str>) -> MangaStatus {
+	let lower = status.unwrap_or("").trim().to_lowercase();
+	if lower.contains("процесс") || lower.contains("онгоинг") {
+		MangaStatus::Ongoing
+	} else if lower.contains("заверш") {
+		MangaStatus::Completed
+	} else if lower.contains("заморож") || lower.contains("приостанов") || lower.contains("пауз") {
+		MangaStatus::Hiatus
+	} else if lower.contains("брош") || lower.contains("отмен") {
+		MangaStatus::Cancelled
+	} else {
+		MangaStatus::Unknown
 	}
 }
 
-#[derive(Deserialize)]
-pub struct StatusDto {
-	#[serde(default)]
-	pub id: Option<i64>,
-}
+// --- /api/catalog ---
 
-impl StatusDto {
-	pub fn into_manga_status(self) -> MangaStatus {
-		match self.id.unwrap_or(0) {
-			1 => MangaStatus::Ongoing,
-			2 => MangaStatus::Completed,
-			3 => MangaStatus::Hiatus,
-			4 => MangaStatus::Cancelled,
-			_ => MangaStatus::Unknown,
-		}
-	}
+#[derive(Deserialize, Default)]
+pub struct CatalogEnvelope {
+	#[serde(default)]
+	pub items: Vec<BookDto>,
+	#[serde(default)]
+	pub page: i32,
+	#[serde(default)]
+	pub pages: i32,
 }
 
 // --- /api/search ---
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct SearchEnvelope {
-	pub resource: Vec<SearchItem>,
 	#[serde(default)]
-	pub pagination: Option<Pagination>,
-}
-
-#[derive(Deserialize)]
-pub struct Pagination {
-	#[serde(rename = "currentPage", default)]
-	pub current_page: i32,
-	#[serde(rename = "lastPage", default)]
-	pub last_page: i32,
-}
-
-#[derive(Deserialize)]
-pub struct SearchItem {
-	pub id: i64,
-	#[serde(default)]
-	pub names: Option<Names>,
-	#[serde(default)]
-	pub url: Option<String>,
-	#[serde(default)]
-	pub poster: Option<Poster>,
-	#[serde(default)]
-	pub synopsis: Option<String>,
-}
-
-impl SearchItem {
-	pub fn into_manga(self) -> Manga {
-		let title = self
-			.names
-			.as_ref()
-			.map(|n| n.pick(&self.id.to_string()))
-			.unwrap_or_else(|| self.id.to_string());
-		let cover = self.poster.as_ref().and_then(|p| p.best_url());
-		let url = self
-			.url
-			.clone()
-			.unwrap_or_else(|| format!("{SITE_URL}/ranobe/{}", self.id));
-		Manga {
-			key: self.id.to_string(),
-			title,
-			cover,
-			url: Some(url),
-			..Default::default()
-		}
-	}
-}
-
-// --- /api/ranobe/{id} ---
-
-#[derive(Deserialize)]
-pub struct DetailsEnvelope {
-	pub data: DetailsItem,
-}
-
-#[derive(Deserialize)]
-pub struct DetailsItem {
-	pub id: i64,
-	#[serde(default)]
-	pub names: Option<Names>,
-	#[serde(default)]
-	pub posters: Option<Poster>,
-	#[serde(default)]
-	pub url: Option<String>,
-	#[serde(default)]
-	pub status: Option<StatusDto>,
-	#[serde(default)]
-	pub authors: Option<Vec<NameWrap>>,
-	#[serde(default)]
-	pub translators: Option<Vec<NameWrap>>,
-	#[serde(default)]
-	pub description: Option<String>,
-	#[serde(default)]
-	pub synopsis: Option<String>,
-	#[serde(default)]
-	pub html: Option<String>,
-	#[serde(default)]
-	pub tags: Option<TagsBlock>,
-}
-
-#[derive(Deserialize)]
-pub struct NameWrap {
-	#[serde(default)]
-	pub name: Option<String>,
+	pub books: Vec<BookDto>,
 }
 
 #[derive(Deserialize, Default)]
-pub struct TagsBlock {
-	#[serde(default)]
-	pub events: Vec<TagItem>,
-	#[serde(default)]
-	pub genres: Vec<TagItem>,
-}
-
-#[derive(Deserialize)]
-pub struct TagItem {
-	#[serde(default)]
-	pub names: Option<Names>,
-	#[serde(default)]
-	pub title: Option<String>,
-}
-
-impl TagItem {
-	fn label(&self) -> Option<String> {
-		self.names
-			.as_ref()
-			.map(|n| n.pick(self.title.as_deref().unwrap_or_default()))
-			.filter(|s| !s.is_empty())
-			.or_else(|| self.title.clone().filter(|s| !s.is_empty()))
-	}
-}
-
-impl DetailsItem {
-	pub fn merge_into(self, mut current: Manga) -> Manga {
-		current.key = self.id.to_string();
-		current.title = self
-			.names
-			.as_ref()
-			.map(|n| n.pick(&current.title))
-			.filter(|s| !s.is_empty())
-			.unwrap_or(current.title);
-		if let Some(cover) = self.posters.as_ref().and_then(|p| p.best_url()) {
-			current.cover = Some(cover);
-		}
-		if let Some(url) = self.url.clone().filter(|s| !s.is_empty()) {
-			current.url = Some(url);
-		} else {
-			current.url = Some(format!("{SITE_URL}/ranobe/{}", self.id));
-		}
-
-		// Description: prefer description (longer), fall back to synopsis. Both have HTML.
-		let raw = self
-			.description
-			.or(self.synopsis)
-			.or(self.html);
-		current.description = raw.map(|s| strip_html(&s)).filter(|s| !s.is_empty());
-
-		current.status = self
-			.status
-			.map(|s| s.into_manga_status())
-			.unwrap_or(MangaStatus::Unknown);
-
-		let authors: Vec<String> = self
-			.authors
-			.unwrap_or_default()
-			.into_iter()
-			.filter_map(|a| a.name)
-			.filter(|s| !s.is_empty())
-			.collect();
-		if !authors.is_empty() {
-			current.authors = Some(authors);
-		}
-
-		let translators: Vec<String> = self
-			.translators
-			.unwrap_or_default()
-			.into_iter()
-			.filter_map(|t| t.name)
-			.filter(|s| !s.is_empty())
-			.collect();
-		// Translators are surfaced as the artist field for visibility.
-		if !translators.is_empty() {
-			current.artists = Some(translators);
-		}
-
-		let tags = self.tags.unwrap_or_default();
-		let mut all_tags: Vec<String> = Vec::new();
-		for t in &tags.genres {
-			if let Some(l) = t.label() {
-				all_tags.push(l);
-			}
-		}
-		for t in &tags.events {
-			if let Some(l) = t.label() {
-				all_tags.push(l);
-			}
-		}
-		if !all_tags.is_empty() {
-			current.tags = Some(all_tags);
-		}
-
-		current.viewer = Viewer::Vertical;
-		current.content_rating = ContentRating::Safe;
-
-		current
-	}
-}
-
-// --- /api/ranobe/{id}/contents ---
-
-#[derive(Deserialize)]
-pub struct ContentsEnvelope {
-	#[serde(default)]
-	pub volumes: Vec<VolumeDto>,
-}
-
-#[derive(Deserialize)]
-pub struct VolumeDto {
-	#[serde(default)]
-	pub num: Option<i32>,
-	#[serde(default)]
-	pub chapters: Vec<ChapterDto>,
-}
-
-#[derive(Deserialize)]
-pub struct ChapterDto {
+#[serde(rename_all = "camelCase")]
+pub struct BookDto {
 	pub id: i64,
 	#[serde(default)]
-	pub name: Option<String>,
+	pub slug: Option<String>,
 	#[serde(default)]
-	pub num: Option<i32>,
+	pub title: String,
 	#[serde(default)]
-	pub url: Option<String>,
+	pub original_title: Option<String>,
 	#[serde(default)]
-	pub changed_at: Option<String>,
+	pub description: Option<String>,
+	#[serde(default)]
+	pub short_description: Option<String>,
+	#[serde(default)]
+	pub status: Option<String>,
+	#[serde(default)]
+	pub poster_url: Option<String>,
+	#[serde(default)]
+	pub tags: Vec<String>,
 }
 
-impl ChapterDto {
-	pub fn into_chapter(self, volume_num: Option<i32>) -> Chapter {
-		let chapter_number = self.num.map(|n| n as f32);
-		let volume_number = volume_num.map(|v| v as f32);
-		let date_uploaded = self.changed_at.as_deref().and_then(|s| s.parse::<i64>().ok());
-		let title = self.name.filter(|s| !s.trim().is_empty());
-		let url = self
-			.url
-			.clone()
-			.unwrap_or_else(|| format!("{SITE_URL}/ranobe/?/{}", self.id));
-		Chapter {
-			key: self.id.to_string(),
+impl BookDto {
+	pub fn into_manga(self) -> Manga {
+		let id_str = self.id.to_string();
+		let title = if prefer_english() {
+			self.original_title
+				.as_deref()
+				.map(str::trim)
+				.filter(|s| !s.is_empty())
+				.map(ToString::to_string)
+				.unwrap_or_else(|| self.title.trim().to_string())
+		} else {
+			self.title.trim().to_string()
+		};
+		let title = if title.is_empty() {
+			id_str.clone()
+		} else {
+			title
+		};
+
+		let cover = self
+			.poster_url
+			.as_deref()
+			.map(str::trim)
+			.filter(|s| !s.is_empty())
+			.map(absolutize);
+
+		let url = match self.slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+			Some(slug) => format!("{SITE_URL}/ranobe/{}-{slug}", self.id),
+			None => format!("{SITE_URL}/ranobe/{}", self.id),
+		};
+
+		let description = self
+			.description
+			.or(self.short_description)
+			.map(|s| strip_html(&s))
+			.filter(|s| !s.is_empty());
+
+		let tags: Vec<String> = self
+			.tags
+			.into_iter()
+			.map(|t| t.trim().to_string())
+			.filter(|t| !t.is_empty())
+			.collect();
+
+		Manga {
+			key: id_str,
 			title,
-			chapter_number,
-			volume_number,
-			date_uploaded,
+			cover,
 			url: Some(url),
+			description,
+			tags: if tags.is_empty() { None } else { Some(tags) },
+			status: parse_status(self.status.as_deref()),
+			viewer: Viewer::Vertical,
+			content_rating: ContentRating::Safe,
 			..Default::default()
 		}
 	}
 }
 
-// --- /api/chapter/{id} ---
+// --- /api/books/{id}/chapters ---
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChaptersEnvelope {
+	#[serde(default)]
+	pub items: Vec<ChapterDto>,
+	#[serde(default)]
+	pub next_offset: Option<i32>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterDto {
+	pub id: i64,
+	#[serde(default)]
+	pub volume: Option<f32>,
+	#[serde(default)]
+	pub number: Option<f32>,
+	#[serde(default)]
+	pub title: Option<String>,
+	#[serde(default)]
+	pub published_at: Option<String>,
+	#[serde(default)]
+	pub changed_at: Option<String>,
+	#[serde(default)]
+	pub translation_options: Vec<TranslationOption>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationOption {
+	#[serde(default)]
+	pub is_default: bool,
+	#[serde(default)]
+	pub members: Vec<String>,
+}
+
+impl ChapterDto {
+	pub fn into_chapter(self, book_url: &str) -> Chapter {
+		let title = self
+			.title
+			.map(|s| s.trim().to_string())
+			.filter(|s| !s.is_empty());
+		let date_uploaded = self
+			.published_at
+			.as_deref()
+			.or(self.changed_at.as_deref())
+			.and_then(parse_iso8601);
+
+		let scanlators: Vec<String> = self
+			.translation_options
+			.iter()
+			.find(|opt| opt.is_default)
+			.or_else(|| self.translation_options.first())
+			.map(|opt| {
+				opt.members
+					.iter()
+					.map(|m| m.trim().to_string())
+					.filter(|m| !m.is_empty())
+					.collect()
+			})
+			.unwrap_or_default();
+
+		Chapter {
+			key: self.id.to_string(),
+			title,
+			chapter_number: self.number,
+			volume_number: self.volume,
+			date_uploaded,
+			scanlators: if scanlators.is_empty() {
+				None
+			} else {
+				Some(scanlators)
+			},
+			url: Some(format!("{}/chapter/{}", book_url.trim_end_matches('/'), self.id)),
+			..Default::default()
+		}
+	}
+}
+
+// --- /api/chapters/{id} ---
+
+#[derive(Deserialize, Default)]
 pub struct ChapterContentEnvelope {
 	#[serde(default)]
 	pub chapter: Option<ChapterContent>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct ChapterContent {
+	#[serde(default)]
+	pub html: Option<String>,
 	#[serde(default)]
 	pub text: Option<String>,
 }
 
-// --- /api/fulltext/global?query=... ---
-
-#[derive(Deserialize)]
-pub struct FulltextSection {
-	#[serde(default)]
-	pub meta: Option<FulltextMeta>,
-	#[serde(default)]
-	pub data: Vec<FulltextItem>,
-}
-
-#[derive(Deserialize)]
-pub struct FulltextMeta {
-	#[serde(default)]
-	pub key: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct FulltextItem {
-	pub id: i64,
-	#[serde(default)]
-	pub names: Option<Names>,
-	#[serde(default)]
-	pub url: Option<String>,
-	#[serde(default)]
-	pub poster: Option<Poster>,
-}
-
-impl FulltextItem {
-	pub fn into_manga(self) -> Manga {
-		let title = self
-			.names
-			.as_ref()
-			.map(|n| n.pick(&self.id.to_string()))
-			.unwrap_or_else(|| self.id.to_string());
-		let cover = self.poster.as_ref().and_then(|p| p.best_url());
-		let url = self
-			.url
-			.clone()
-			.unwrap_or_else(|| format!("{SITE_URL}/ranobe/{}", self.id));
-		Manga {
-			key: self.id.to_string(),
-			title,
-			cover,
-			url: Some(url),
-			..Default::default()
-		}
-	}
-}
-
 // --- helpers ---
 
-/// Convert HTML chunk into plain markdown-ish text. Replaces `<p>` with double
+/// Extract image URLs from `<img ... src="...">` tags in chapter HTML in document order.
+pub fn extract_image_urls(html: &str) -> Vec<String> {
+	let mut out = Vec::new();
+	let mut rest = html;
+	while let Some(idx) = rest.find("<img") {
+		rest = &rest[idx + 4..];
+		let Some(tag_end) = rest.find('>') else {
+			break;
+		};
+		let tag = &rest[..tag_end];
+		rest = &rest[tag_end + 1..];
+
+		if let Some(src) = extract_attr(tag, "src") {
+			let url = absolutize(src);
+			if !url.is_empty() && !out.iter().any(|existing| existing == &url) {
+				out.push(url);
+			}
+		}
+	}
+	out
+}
+
+fn extract_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+	for quote in ['"', '\''] {
+		let pattern = format!("{name}={quote}");
+		if let Some(pos) = tag.find(&pattern) {
+			let after = &tag[pos + pattern.len()..];
+			if let Some(end) = after.find(quote) {
+				let val = after[..end].trim();
+				if !val.is_empty() {
+					return Some(val);
+				}
+			}
+		}
+	}
+	None
+}
+
+/// Convert HTML chunk into plain markdown-ish text. Replaces `<p>`/`<br>`/`<h2>` with double
 /// newlines, drops other tags, decodes basic entities.
 pub fn strip_html(html: &str) -> String {
 	let mut out = String::with_capacity(html.len());
@@ -396,11 +288,18 @@ pub fn strip_html(html: &str) -> String {
 			if c == '>' {
 				in_tag = false;
 				let lower = tag_buf.to_lowercase();
-				if lower == "p"
-					|| lower == "/p"
-					|| lower == "br"
-					|| lower == "br/"
-					|| lower == "br /"
+				let trimmed = lower.trim();
+				if trimmed == "p"
+					|| trimmed == "/p"
+					|| trimmed == "br"
+					|| trimmed == "br/"
+					|| trimmed == "br /"
+					|| trimmed == "h1"
+					|| trimmed == "/h1"
+					|| trimmed == "h2"
+					|| trimmed == "/h2"
+					|| trimmed == "h3"
+					|| trimmed == "/h3"
 				{
 					if !out.ends_with("\n\n") {
 						if !out.ends_with('\n') {
@@ -420,15 +319,19 @@ pub fn strip_html(html: &str) -> String {
 			out.push(c);
 		}
 	}
-	// Decode minimum entities.
 	let out = out
 		.replace("&nbsp;", " ")
 		.replace("&amp;", "&")
 		.replace("&lt;", "<")
 		.replace("&gt;", ">")
 		.replace("&quot;", "\"")
-		.replace("&#039;", "'");
-	// Collapse 3+ consecutive newlines into 2.
+		.replace("&#039;", "'")
+		.replace("&#39;", "'")
+		.replace("&laquo;", "«")
+		.replace("&raquo;", "»")
+		.replace("&mdash;", "—")
+		.replace("&ndash;", "–")
+		.replace("&hellip;", "…");
 	let mut collapsed = String::with_capacity(out.len());
 	let mut newline_run = 0usize;
 	for c in out.chars() {
@@ -443,4 +346,29 @@ pub fn strip_html(html: &str) -> String {
 		}
 	}
 	collapsed.trim().to_string()
+}
+
+fn parse_iso8601(s: &str) -> Option<i64> {
+	let s = s.trim();
+	if s.len() < 19 {
+		return None;
+	}
+	let year: i64 = s.get(0..4)?.parse().ok()?;
+	let month: u32 = s.get(5..7)?.parse().ok()?;
+	let day: u32 = s.get(8..10)?.parse().ok()?;
+	let hour: i64 = s.get(11..13)?.parse().ok()?;
+	let minute: i64 = s.get(14..16)?.parse().ok()?;
+	let second: i64 = s.get(17..19)?.parse().ok()?;
+	let days = days_from_civil(year, month, day);
+	Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+// Howard Hinnant's days_from_civil.
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+	let y = if m <= 2 { y - 1 } else { y };
+	let era = if y >= 0 { y } else { y - 399 } / 400;
+	let yoe = (y - era * 400) as u64;
+	let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) as u64 + 2) / 5 + d as u64 - 1;
+	let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	era * 146097 + doe as i64 - 719468
 }

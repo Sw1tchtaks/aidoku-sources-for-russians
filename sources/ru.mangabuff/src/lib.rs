@@ -352,7 +352,7 @@ impl Source for MangaBuff {
 	) -> Result<MangaPageResult> {
 		let url = if let Some(q) = query.as_ref().filter(|q| !q.trim().is_empty()) {
 			format!(
-				"{}/search?query={}&page={page}",
+				"{}/search?type=manga&q={}&page={page}",
 				base_url(),
 				encode_uri_component(q.as_str())
 			)

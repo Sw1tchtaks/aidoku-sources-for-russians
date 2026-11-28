@@ -2,7 +2,7 @@
 	"info": {
 		"id": "ru.mangabuff",
 		"name": "MangaBuff",
-		"version": 6,
+		"version": 7,
 		"url": "https://mangabuff.ru",
 		"contentRating": 1,
 		"languages": ["ru"]

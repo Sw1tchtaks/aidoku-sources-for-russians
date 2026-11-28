@@ -18,14 +18,14 @@ https://redcatpet.github.io/aidoku-sources-for-russians/index.min.json
 
 | Источник | Сайт | Версия | Статус | Содержимое |
 | --- | --- | :---: | --- | --- |
-| [AllHentai](sources/ru.allhentai/) | [20.allhen.online](https://20.allhen.online) | v7 | beta, вход через WebView | манга 18+ |
+| [AllHentai](sources/ru.allhentai/) | [20.allhen.online](https://20.allhen.online) | v8 | beta, вход через WebView | манга 18+ |
 | [Senkuro](sources/ru.senkuro/) | [senkuro.com](https://senkuro.com) | v16 | работает | манга, манхва, маньхуа, комиксы |
 | [Senkognito](sources/ru.senkognito/) | [senkognito.com](https://senkognito.com) | v15 | работает | отдельный хентай-каталог Senkognito |
-| [ReadManga](sources/ru.readmanga/) | [a.zazaza.me](https://a.zazaza.me) | v8 | beta, вход через WebView | манга |
-| [InkStory](sources/ru.inkstory/) | [inkstory.net](https://inkstory.net) | v2 | beta, вход через WebView | манга, манхва, маньхуа |
-| [MangaBuff](sources/ru.mangabuff/) | [mangabuff.ru](https://mangabuff.ru) | v6 | beta | манга, манхва, маньхуа |
+| [ReadManga](sources/ru.readmanga/) | [a.zazaza.me](https://a.zazaza.me) | v9 | beta, вход через WebView | манга |
+| [InkStory](sources/ru.inkstory/) | [inkstory.net](https://inkstory.net) | v3 | недоступен (Anubis / API) | манга, манхва, маньхуа |
+| [MangaBuff](sources/ru.mangabuff/) | [mangabuff.ru](https://mangabuff.ru) | v7 | beta | манга, манхва, маньхуа |
 | [Ranobes](sources/ru.ranobes/) | [ranobes.com](https://ranobes.com) | v7 | ограничен Cloudflare | ранобэ |
-| [RanobeHub](sources/ru.ranobehub/) | [ranobehub.org](https://ranobehub.org) | v2 | beta | ранобэ |
+| [RanobeHub](sources/ru.ranobehub/) | [ranobehub.org](https://ranobehub.org) | v3 | работает | ранобэ |
 | [Ранобэ.рф](sources/ru.ranoberf/) | [ранобэ.рф](https://ранобэ.рф) | v4 | beta | ранобэ |
 
 ## Россия и VPN

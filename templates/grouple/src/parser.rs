@@ -8,7 +8,11 @@ use alloc::vec::Vec;
 pub fn parse_tile(el: &Element, base_url: &str) -> Option<Manga> {
 	let link = el.select_first("h3 > a")?;
 	let href = link.attr("href")?;
-	let title = link.attr("title").unwrap_or_else(|| link.text().unwrap_or_default());
+	let title = clean_text(
+		&link
+			.attr("title")
+			.unwrap_or_else(|| link.text().unwrap_or_default()),
+	);
 	let cover = el
 		.select_first("img.lazy")
 		.and_then(|img| img.attr("data-original"))
@@ -118,26 +122,32 @@ fn fill_modern(doc: &Document, manga: &mut Manga) {
 				.and_then(|e| e.text())
 				.unwrap_or_default()
 				.to_lowercase();
-			let name = person
-				.select_first(".cr-main-person-item__name a")
-				.and_then(|e| e.text())
-				.or_else(|| {
-					person
-						.select_first(".cr-main-person-item__name")
-						.and_then(|e| e.text())
-				})
-				.unwrap_or_default();
+			let name = clean_text(
+				&person
+					.select_first(".cr-main-person-item__name a")
+					.and_then(|e| e.text())
+					.or_else(|| {
+						person
+							.select_first(".cr-main-person-item__name")
+							.and_then(|e| e.text())
+					})
+					.unwrap_or_default(),
+			);
 			if name.is_empty() {
 				continue;
 			}
 			if role.contains("\u{0430}\u{0432}\u{0442}\u{043e}\u{0440}")
 				|| role.contains("\u{0441}\u{0446}\u{0435}\u{043d}\u{0430}\u{0440}")
 			{
-				authors.push(name);
+				if !authors.iter().any(|x| x == &name) {
+					authors.push(name);
+				}
 			} else if role.contains("\u{0445}\u{0443}\u{0434}\u{043e}\u{0436}")
 				|| role.contains("\u{0438}\u{043b}\u{043b}\u{044e}\u{0441}\u{0442}")
 			{
-				artists.push(name);
+				if !artists.iter().any(|x| x == &name) {
+					artists.push(name);
+				}
 			}
 		}
 	}
@@ -154,7 +164,8 @@ fn fill_modern(doc: &Document, manga: &mut Manga) {
 		for tag in items {
 			if let Some(span) = tag.select("span").and_then(|list| list.last()) {
 				if let Some(text) = span.text() {
-					if !text.is_empty() {
+					let text = clean_text(&text);
+					if !text.is_empty() && !tags.iter().any(|x| x == &text) {
 						tags.push(text);
 					}
 				}
@@ -231,14 +242,20 @@ fn fill_legacy(doc: &Document, manga: &mut Manga) {
 		if let Some(genres) = info.select("a[href*=\"/list/genre/\"]") {
 			for g in genres {
 				if let Some(t) = g.text() {
-					tags.push(t);
+					let t = clean_text(&t);
+					if !t.is_empty() && !tags.iter().any(|x| x == &t) {
+						tags.push(t);
+					}
 				}
 			}
 		}
 		if let Some(more_tags) = info.select("a[href*=\"/list/tag/\"]") {
 			for g in more_tags {
 				if let Some(t) = g.text() {
-					tags.push(t);
+					let t = clean_text(&t);
+					if !t.is_empty() && !tags.iter().any(|x| x == &t) {
+						tags.push(t);
+					}
 				}
 			}
 		}
@@ -295,6 +312,10 @@ fn clean_text(input: &str) -> String {
 		.split_whitespace()
 		.collect::<Vec<_>>()
 		.join(" ")
+		.replace("&amp;", "&")
+		.replace("&quot;", "\"")
+		.replace("&#39;", "'")
+		.replace("&#039;", "'")
 		.replace("&hellip;", "…")
 }
 

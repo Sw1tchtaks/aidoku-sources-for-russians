@@ -200,7 +200,7 @@ impl ListingProvider for InkStory {
 
 impl Home for InkStory {
 	fn get_home(&self) -> Result<HomeLayout> {
-		let day = fetch_book_vec("viewsDayCount,desc", None, 1).unwrap_or_default();
+		let day = fetch_book_vec("viewsDayCount,desc", None, 1)?;
 		let week = fetch_book_vec("viewsWeekCount,desc", None, 1).unwrap_or_default();
 		let updates = fetch_update_vec(1).unwrap_or_default();
 		let latest = fetch_book_vec("createdAt,desc", None, 1).unwrap_or_default();

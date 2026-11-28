@@ -4,12 +4,14 @@ extern crate alloc;
 mod models;
 
 use aidoku::helpers::uri::encode_uri_component;
+use aidoku::imports::html::Html;
 use aidoku::imports::net::{Request, TimeUnit, set_rate_limit};
 use aidoku::prelude::*;
 use aidoku::{
-	Chapter, DeepLinkHandler, DeepLinkResult, FilterValue, Home, HomeComponent, HomeComponentValue,
-	HomeLayout, ImageRequestProvider, Link, Listing, ListingKind, ListingProvider, Manga,
-	MangaPageResult, Page, PageContent, PageContext, Result, Source,
+	Chapter, ContentRating, DeepLinkHandler, DeepLinkResult, FilterValue, Home, HomeComponent,
+	HomeComponentValue, HomeLayout, ImageRequestProvider, Link, Listing, ListingKind,
+	ListingProvider, Manga, MangaPageResult, MangaStatus, Page, PageContent, PageContext, Result,
+	Source, Viewer,
 	alloc::{String, Vec},
 };
 use alloc::format;
@@ -17,21 +19,21 @@ use alloc::string::ToString;
 use serde::de::DeserializeOwned;
 
 use models::{
-	ChapterContentEnvelope, ContentsEnvelope, DetailsEnvelope, FulltextSection, SearchEnvelope,
-	strip_html,
+	CatalogEnvelope, ChapterContentEnvelope, ChaptersEnvelope, SITE_URL, SearchEnvelope,
+	absolutize, extract_image_urls, parse_status, strip_html,
 };
 
-const SITE_URL: &str = "https://ranobehub.org";
 const API_URL: &str = "https://ranobehub.org/api";
+const CHAPTERS_PAGE_LIMIT: i32 = 200;
+const MAX_CHAPTER_PAGES: i32 = 25;
+const USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 
-fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T> {
+fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>> {
 	let response = Request::get(url)?
-		.header(
-			"User-Agent",
-			"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-		)
+		.header("User-Agent", USER_AGENT)
 		.header("Referer", SITE_URL)
-		.header("Accept", "application/json")
+		.header("Accept", accept)
+		.header("Accept-Language", "ru,en;q=0.9")
 		.send()?;
 	let status = response.status_code();
 	let bytes = response.get_data()?;
@@ -40,9 +42,26 @@ fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T> {
 		println!("[ranobehub] HTTP {status} for {url}: {preview}");
 		return Err(error!("RanobeHub HTTP {status}"));
 	}
+	Ok(bytes)
+}
+
+fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T> {
+	let bytes = fetch_bytes(url, "application/json")?;
 	serde_json::from_slice(&bytes).map_err(|e| {
 		let preview = preview(&bytes);
 		error!("RanobeHub decode {url}: {e}; body: {preview}")
+	})
+}
+
+fn fetch_catalog(sort: &str, page: i32) -> Result<MangaPageResult> {
+	let page = page.max(1);
+	let url = format!("{API_URL}/catalog?page={page}&sort={sort}");
+	let envelope: CatalogEnvelope = fetch_json(&url)?;
+	let entries: Vec<Manga> = envelope.items.into_iter().map(|i| i.into_manga()).collect();
+	let has_next_page = envelope.page < envelope.pages && !entries.is_empty();
+	Ok(MangaPageResult {
+		entries,
+		has_next_page,
 	})
 }
 
@@ -70,47 +89,21 @@ impl Source for RanobeHub {
 			.map(|q| q.trim().to_string())
 			.filter(|q| !q.is_empty());
 		if let Some(q) = trimmed {
-			// Fulltext search returns ungrouped sections; pick the one keyed
-			// "ranobes" / "ranobe". Search has no native pagination on the API,
-			// so page > 1 returns empty.
 			if page != 1 {
 				return Ok(MangaPageResult::default());
 			}
 			let url = format!(
-				"{API_URL}/fulltext/global?query={}",
+				"{API_URL}/search?q={}",
 				encode_uri_component(q.as_str())
 			);
-			let sections: Vec<FulltextSection> = fetch_json(&url)?;
-			let mut entries: Vec<Manga> = Vec::new();
-			for s in sections {
-				let key = s
-					.meta
-					.as_ref()
-					.and_then(|m| m.key.clone())
-					.unwrap_or_default();
-				if !(key == "ranobes" || key == "ranobe" || key == "books") {
-					continue;
-				}
-				for item in s.data {
-					entries.push(item.into_manga());
-				}
-			}
+			let envelope: SearchEnvelope = fetch_json(&url)?;
+			let entries: Vec<Manga> = envelope.books.into_iter().map(|b| b.into_manga()).collect();
 			Ok(MangaPageResult {
 				entries,
 				has_next_page: false,
 			})
 		} else {
-			let url = format!("{API_URL}/search?page={page}");
-			let envelope: SearchEnvelope = fetch_json(&url)?;
-			let entries: Vec<Manga> = envelope.resource.into_iter().map(|i| i.into_manga()).collect();
-			let has_next_page = envelope
-				.pagination
-				.map(|p| p.current_page < p.last_page)
-				.unwrap_or(false);
-			Ok(MangaPageResult {
-				entries,
-				has_next_page,
-			})
+			fetch_catalog("popular", page)
 		}
 	}
 
@@ -122,25 +115,92 @@ impl Source for RanobeHub {
 	) -> Result<Manga> {
 		let id = manga.key.clone();
 		let mut updated = manga;
+		updated.viewer = Viewer::Vertical;
+		updated.content_rating = ContentRating::Safe;
+		if updated.url.is_none() {
+			updated.url = Some(format!("{SITE_URL}/ranobe/{id}"));
+		}
 
-		if needs_details {
-			let url = format!("{API_URL}/ranobe/{id}");
-			let envelope: DetailsEnvelope = fetch_json(&url)?;
-			updated = envelope.data.merge_into(updated);
+		if needs_details
+			&& (updated.title.is_empty()
+				|| updated.title == id
+				|| updated.cover.is_none()
+				|| updated.description.is_none())
+		{
+			let page_url = format!("{SITE_URL}/ranobe/{id}");
+			if let Ok(bytes) = fetch_bytes(&page_url, "text/html,application/xhtml+xml,*/*;q=0.8") {
+				if let Ok(doc) = Html::parse_with_url(bytes, SITE_URL) {
+					if let Some(canonical) = doc
+						.select_first("link[rel=\"canonical\"]")
+						.and_then(|e| e.attr("href"))
+						.filter(|s| !s.trim().is_empty())
+					{
+						updated.url = Some(absolutize(&canonical));
+					}
+					if updated.title.is_empty() || updated.title == id {
+						if let Some(t) = doc
+							.select_first("h1")
+							.and_then(|e| e.text())
+							.or_else(|| {
+								doc.select_first("meta[property=\"og:title\"]")
+									.and_then(|e| e.attr("content"))
+							})
+							.map(|s| s.trim().to_string())
+							.filter(|s| !s.is_empty())
+						{
+							updated.title = t;
+						}
+					}
+					if updated.description.is_none() {
+						updated.description = doc
+							.select_first("meta[property=\"og:description\"]")
+							.or_else(|| doc.select_first("meta[name=\"description\"]"))
+							.and_then(|e| e.attr("content"))
+							.map(|s| s.trim().to_string())
+							.filter(|s| !s.is_empty());
+					}
+					if updated.cover.is_none() {
+						updated.cover = doc
+							.select_first("img[src*=\"/api/media/\"], img[src*=\"/api/posters/\"]")
+							.and_then(|e| e.attr("src"))
+							.map(|s| absolutize(&s));
+					}
+					if updated.status == MangaStatus::Unknown {
+						if let Some(status_text) = doc
+							.select_first("a[href*=\"/ranobe?status=\"]")
+							.and_then(|e| e.text())
+						{
+							updated.status = parse_status(Some(&status_text));
+						}
+					}
+				}
+			}
 		}
 
 		if needs_chapters {
-			let url = format!("{API_URL}/ranobe/{id}/contents");
-			let envelope: ContentsEnvelope = fetch_json(&url)?;
+			let book_url = updated
+				.url
+				.clone()
+				.unwrap_or_else(|| format!("{SITE_URL}/ranobe/{id}"));
 			let mut chapters: Vec<Chapter> = Vec::new();
-			for vol in envelope.volumes {
-				let vol_num = vol.num;
-				for c in vol.chapters {
-					chapters.push(c.into_chapter(vol_num));
+			let mut offset = 0i32;
+			for _ in 0..MAX_CHAPTER_PAGES {
+				let url = format!(
+					"{API_URL}/books/{id}/chapters?offset={offset}&limit={CHAPTERS_PAGE_LIMIT}&sort=desc"
+				);
+				let envelope: ChaptersEnvelope = fetch_json(&url)?;
+				let count = envelope.items.len();
+				chapters.extend(
+					envelope
+						.items
+						.into_iter()
+						.map(|c| c.into_chapter(&book_url)),
+				);
+				match envelope.next_offset {
+					Some(next) if count > 0 && next > offset => offset = next,
+					_ => break,
 				}
 			}
-			// Aidoku expects newest-first ordering.
-			chapters.reverse();
 			updated.chapters = Some(chapters);
 		}
 
@@ -148,79 +208,140 @@ impl Source for RanobeHub {
 	}
 
 	fn get_page_list(&self, _manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
-		let url = format!("{API_URL}/chapter/{}", chapter.key);
+		let url = format!("{API_URL}/chapters/{}", chapter.key);
 		let envelope: ChapterContentEnvelope = fetch_json(&url)?;
 		let raw = envelope
 			.chapter
-			.and_then(|c| c.text)
+			.and_then(|c| c.html.or(c.text))
 			.unwrap_or_default();
+
+		let mut pages: Vec<Page> = extract_image_urls(&raw)
+			.into_iter()
+			.map(|u| Page {
+				content: PageContent::url(u),
+				..Default::default()
+			})
+			.collect();
+
 		let text = strip_html(&raw);
-		if text.is_empty() {
-			println!("[ranobehub] empty chapter text for {}", chapter.key);
+		if !text.is_empty() {
+			pages.push(Page {
+				content: PageContent::text(text),
+				..Default::default()
+			});
 		}
-		Ok(alloc::vec![Page {
-			content: PageContent::text(text),
-			..Default::default()
-		}])
+
+		if pages.is_empty() {
+			println!("[ranobehub] empty chapter content for {}", chapter.key);
+			pages.push(Page {
+				content: PageContent::text(String::new()),
+				..Default::default()
+			});
+		}
+		Ok(pages)
 	}
 }
 
 impl ListingProvider for RanobeHub {
-	fn get_manga_list(&self, _listing: Listing, page: i32) -> Result<MangaPageResult> {
-		let url = format!("{API_URL}/search?page={page}");
-		let envelope: SearchEnvelope = fetch_json(&url)?;
-		let entries: Vec<Manga> = envelope.resource.into_iter().map(|i| i.into_manga()).collect();
-		let has_next_page = envelope
-			.pagination
-			.map(|p| p.current_page < p.last_page)
-			.unwrap_or(false);
-		Ok(MangaPageResult {
-			entries,
-			has_next_page,
-		})
+	fn get_manga_list(&self, listing: Listing, page: i32) -> Result<MangaPageResult> {
+		let sort = match listing.id.as_str() {
+			"updated" => "updated",
+			"rating" => "rating",
+			"new" => "new",
+			_ => "popular",
+		};
+		fetch_catalog(sort, page)
 	}
 }
 
 impl Home for RanobeHub {
 	fn get_home(&self) -> Result<HomeLayout> {
-		let url = format!("{API_URL}/search?page=1");
-		let envelope: SearchEnvelope = fetch_json(&url)?;
-		let entries: Vec<Manga> = envelope.resource.into_iter().map(|i| i.into_manga()).collect();
-		let big_entries: Vec<Manga> = entries.iter().take(5).cloned().collect();
-		let scroller_entries: Vec<Link> = entries.into_iter().skip(5).map(Link::from).collect();
-		let components = alloc::vec![
-			HomeComponent {
+		let popular = fetch_catalog("popular", 1)?.entries;
+		let updated = fetch_catalog("updated", 1)
+			.map(|r| r.entries)
+			.unwrap_or_default();
+		let rating = fetch_catalog("rating", 1)
+			.map(|r| r.entries)
+			.unwrap_or_default();
+		let newest = fetch_catalog("new", 1)
+			.map(|r| r.entries)
+			.unwrap_or_default();
+
+		let big_entries: Vec<Manga> = popular.iter().take(3).cloned().collect();
+		let more_popular: Vec<Manga> = popular.into_iter().skip(3).collect();
+
+		let mut components = Vec::with_capacity(5);
+		if !big_entries.is_empty() {
+			components.push(HomeComponent {
 				title: Some("Популярное".to_string()),
-				subtitle: None,
+				subtitle: Some("Читают сейчас".to_string()),
 				value: HomeComponentValue::BigScroller {
 					entries: big_entries,
 					auto_scroll_interval: Some(8.0),
 				},
-			},
-			HomeComponent {
-				title: Some("Каталог".to_string()),
-				subtitle: None,
-				value: HomeComponentValue::Scroller {
-					entries: scroller_entries,
-					listing: Some(Listing {
-						id: "popular".to_string(),
-						name: "Каталог".to_string(),
-						kind: ListingKind::Default,
-					}),
-				},
-			},
-		];
+			});
+		}
+		push_scroller(
+			&mut components,
+			"popular",
+			"Ещё популярное",
+			"Продолжение подборки",
+			more_popular,
+		);
+		push_scroller(
+			&mut components,
+			"updated",
+			"Последние обновления",
+			"Свежие главы",
+			updated,
+		);
+		push_scroller(
+			&mut components,
+			"rating",
+			"Высокий рейтинг",
+			"Лучшее по оценкам",
+			rating,
+		);
+		push_scroller(
+			&mut components,
+			"new",
+			"Новинки",
+			"Новые тайтлы",
+			newest,
+		);
+
 		Ok(HomeLayout { components })
 	}
+}
+
+fn push_scroller(
+	components: &mut Vec<HomeComponent>,
+	id: &'static str,
+	title: &'static str,
+	subtitle: &'static str,
+	entries: Vec<Manga>,
+) {
+	if entries.is_empty() {
+		return;
+	}
+	components.push(HomeComponent {
+		title: Some(title.to_string()),
+		subtitle: Some(subtitle.to_string()),
+		value: HomeComponentValue::Scroller {
+			entries: entries.into_iter().map(Link::from).collect(),
+			listing: Some(Listing {
+				id: id.to_string(),
+				name: title.to_string(),
+				kind: ListingKind::Default,
+			}),
+		},
+	});
 }
 
 impl ImageRequestProvider for RanobeHub {
 	fn get_image_request(&self, url: String, _context: Option<PageContext>) -> Result<Request> {
 		Ok(Request::get(url)?
-			.header(
-				"User-Agent",
-				"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-			)
+			.header("User-Agent", USER_AGENT)
 			.header("Referer", SITE_URL))
 	}
 }
@@ -234,7 +355,10 @@ impl DeepLinkHandler for RanobeHub {
 		let mut parts = after.split('/');
 		let first = parts.next().unwrap_or("");
 		// Numeric prefix may be followed by "-slug-text"; cut it.
-		let id_str = first.split(|c: char| c == '-' || c == '?').next().unwrap_or("");
+		let id_str = first
+			.split(|c: char| c == '-' || c == '?')
+			.next()
+			.unwrap_or("");
 		if id_str.is_empty() || !id_str.chars().all(|c| c.is_ascii_digit()) {
 			return Ok(None);
 		}

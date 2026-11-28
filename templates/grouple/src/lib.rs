@@ -179,7 +179,7 @@ impl<C: Config> Source for Grouple<C> {
 				encode_uri_component(q.as_str())
 			)
 		} else {
-			format!("{base}/list?sortType=rate&offset={offset}")
+			format!("{base}/list?sortType=popularity&offset={offset}")
 		};
 		let doc = Self::fetch_html(&url)?;
 		Ok(Self::parse_listing(&doc))
@@ -253,7 +253,9 @@ impl<C: Config> ListingProvider for Grouple<C> {
 		let sort_type = match listing.id.as_str() {
 			"latest" => "updated",
 			"new" => "created",
-			_ => "rate",
+			"top" | "rate" => "rate",
+			"votes" => "votes",
+			_ => "popularity",
 		};
 		Self::fetch_listing(sort_type, page)
 	}
@@ -261,11 +263,14 @@ impl<C: Config> ListingProvider for Grouple<C> {
 
 impl<C: Config> Home for Grouple<C> {
 	fn get_home(&self) -> Result<HomeLayout> {
-		let popular = Self::fetch_listing("rate", 1)?.entries;
+		let popular = Self::fetch_listing("popularity", 1)?.entries;
 		let latest = Self::fetch_listing("updated", 1)
 			.map(|r| r.entries)
 			.unwrap_or_default();
 		let new = Self::fetch_listing("created", 1)
+			.map(|r| r.entries)
+			.unwrap_or_default();
+		let top = Self::fetch_listing("rate", 1)
 			.map(|r| r.entries)
 			.unwrap_or_default();
 
@@ -281,11 +286,11 @@ impl<C: Config> Home for Grouple<C> {
 			.take(HOME_SCROLLER_COUNT)
 			.collect();
 
-		let mut components = Vec::with_capacity(4);
+		let mut components = Vec::with_capacity(5);
 		if !featured.is_empty() {
 			components.push(HomeComponent {
 				title: Some("Популярное".to_string()),
-				subtitle: Some("Лучшие тайтлы".to_string()),
+				subtitle: Some("Читают сейчас".to_string()),
 				value: HomeComponentValue::BigScroller {
 					entries: featured,
 					auto_scroll_interval: Some(8.0),
@@ -307,6 +312,13 @@ impl<C: Config> Home for Grouple<C> {
 			latest,
 		);
 		push_home_scroller(&mut components, "new", "Новинки", "Новые тайтлы", new);
+		push_home_scroller(
+			&mut components,
+			"top",
+			"Лучшее за всё время",
+			"Топ по рейтингу",
+			top.into_iter().take(HOME_SCROLLER_COUNT).collect(),
+		);
 
 		Ok(HomeLayout { components })
 	}
