@@ -2,7 +2,7 @@
 	{
 		"type": "group",
 		"title": "Аккаунт",
-		"footer": "InkStory открывает публичный каталог без входа. Авторизация нужна для пользовательского доступа, возрастных ограничений и приватных состояний. Самый надежный запасной способ — вставить полный Cookie-заголовок из авторизованного браузера.",
+		"footer": "InkStory защищён проверкой браузера (Anubis / DDoS-Guard). Если каталог не загружается, откройте «Войти через WebView» и дождитесь полной загрузки сайта (входить в аккаунт необязательно), либо вставьте полный заголовок Cookie из браузера.",
 		"items": [
 			{
 				"type": "login",
@@ -17,7 +17,7 @@
 				"type": "text",
 				"key": "manualCookies",
 				"title": "Cookies из браузера",
-				"subtitle": "DevTools → Network → запрос на inkstory.net или api.inkstory.net → заголовок Cookie → скопировать полностью.",
+				"subtitle": "DevTools → Network → запрос на inkstory.net → заголовок Cookie → скопировать полностью.",
 				"default": "",
 				"keyboardType": 0,
 				"autocorrectionDisabled": true,
@@ -55,11 +55,11 @@
 				"type": "text",
 				"key": "apiUrl",
 				"title": "API-домен",
-				"placeholder": "https://api.inkstory.net",
+				"placeholder": "https://api.inuko.me",
 				"keyboardType": 3,
 				"returnKeyType": 9,
 				"autocorrectionDisabled": true,
-				"default": "https://api.inkstory.net",
+				"default": "https://api.inuko.me",
 				"refreshes": ["listings", "content"]
 			}
 		]
