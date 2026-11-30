@@ -26,7 +26,6 @@ const SERVICE_NAME: &str = "inkstory";
 const IMAGE_HOST: &str = "static.inuko.me";
 const IMAGE_KEY: &[u8] = b"UySkp0BzPhwlvP2V";
 const STORED_COOKIE_KEY: &str = "inkstory.cookie";
-const USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 const PAGE_SIZE: usize = 20;
 const HOME_FEATURED_COUNT: usize = 3;
 const HOME_SCROLLER_COUNT: usize = 18;
@@ -319,11 +318,17 @@ impl Home for InkStory {
 
 impl ImageRequestProvider for InkStory {
 	fn get_image_request(&self, url: String, _context: Option<PageContext>) -> Result<Request> {
-		let mut req = build_request(
-			&url,
-			"image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-		)?;
-		req = req.header("Referer", &format!("{}/", base_url()));
+		let base = base_url();
+		let req = Request::get(&url)?
+			.header(
+				"Accept",
+				"image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+			)
+			.header("Accept-Language", "ru,en;q=0.9")
+			.header("Referer", &format!("{base}/"))
+			.header("Sec-Fetch-Dest", "image")
+			.header("Sec-Fetch-Mode", "no-cors")
+			.header("Sec-Fetch-Site", "cross-site");
 		Ok(req)
 	}
 }
@@ -453,12 +458,12 @@ fn auth_token() -> Option<String> {
 
 fn build_request(url: &str, accept: &str) -> Result<Request> {
 	let base = base_url();
+	// Do not override User-Agent: Aidoku injects WKWebView's User-Agent automatically
+	// when the header is omitted, keeping it consistent with WebView cookies.
 	let mut req = Request::get(url)?
-		.header("User-Agent", USER_AGENT)
 		.header("Accept", accept)
 		.header("Accept-Language", "ru,en;q=0.9")
-		.header("Referer", &format!("{base}/"))
-		.header("Origin", &base);
+		.header("Referer", &format!("{base}/"));
 	match (manual_cookies(), stored_cookie()) {
 		(Some(m), Some(c)) => req = req.header("Cookie", &format!("{m}; {c}")),
 		(Some(m), None) => req = req.header("Cookie", &m),
@@ -479,10 +484,13 @@ fn call_server_fn<T: DeserializeOwned>(fn_id: &str, data: Value) -> Result<T> {
 	));
 	let response = build_request(&url, "application/json")?
 		.header("x-tsr-serverFn", "true")
+		.header("Sec-Fetch-Dest", "empty")
+		.header("Sec-Fetch-Mode", "cors")
+		.header("Sec-Fetch-Site", "same-origin")
 		.send()?;
 	let status = response.status_code();
 	let bytes = response.get_data()?;
-	if status == 403 || status == 503 || bytes_look_like_html(&bytes) {
+	if bytes_look_like_html(&bytes) {
 		return Err(error!(
 			"InkStory требует проверку браузера (HTTP {status}). Откройте Настройки → InkStory → «Войти через WebView» и дождитесь загрузки сайта, либо вставьте Cookies из браузера."
 		));
