@@ -4,7 +4,7 @@ extern crate alloc;
 use aidoku::helpers::uri::encode_uri_component;
 use aidoku::imports::canvas::ImageRef;
 use aidoku::imports::defaults::{DefaultValue, defaults_get, defaults_set};
-use aidoku::imports::net::{Request, TimeUnit, set_rate_limit};
+use aidoku::imports::net::{Request, Response, TimeUnit, set_rate_limit};
 use aidoku::prelude::*;
 use aidoku::{
 	Chapter, ContentRating, DeepLinkHandler, DeepLinkResult, FilterValue, HashMap, Home,
@@ -57,6 +57,7 @@ struct Book {
 	labels: Option<Vec<Label>>,
 	relations: Option<Vec<Relation>>,
 	country: Option<String>,
+	year: Option<i32>,
 	formats: Option<Vec<String>>,
 	chapters_count: Option<i32>,
 	average_rating: Option<f32>,
@@ -132,7 +133,7 @@ struct InkStory;
 
 impl Source for InkStory {
 	fn new() -> Self {
-		set_rate_limit(2, 1, TimeUnit::Seconds);
+		set_rate_limit(8, 1, TimeUnit::Seconds);
 		Self
 	}
 
@@ -228,23 +229,115 @@ impl ListingProvider for InkStory {
 
 impl Home for InkStory {
 	fn get_home(&self) -> Result<HomeLayout> {
-		let day = fetch_catalogue_books("viewsDayCount", "desc", None, 1)?;
-		let week = fetch_catalogue_books("viewsWeekCount", "desc", None, 1).unwrap_or_default();
-		let updates = fetch_update_vec(1).unwrap_or_default();
-		let latest = fetch_catalogue_books("createdAt", "desc", None, 1).unwrap_or_default();
-		let manga =
-			fetch_catalogue_books("createdAt", "desc", Some("JAPAN"), 1).unwrap_or_default();
-		let manhwa =
-			fetch_catalogue_books("latestChapterAt", "desc", Some("KOREA"), 1).unwrap_or_default();
-		let manhua =
-			fetch_catalogue_books("latestChapterAt", "desc", Some("CHINA"), 1).unwrap_or_default();
+		let batch1 = alloc::vec![
+			build_server_fn_request(
+				FN_CATALOGUE,
+				build_catalogue_input(
+					"viewsDayCount",
+					"desc",
+					None,
+					None,
+					1,
+					HOME_FEATURED_COUNT + HOME_SCROLLER_COUNT,
+				),
+			)?,
+			build_server_fn_request(
+				FN_CATALOGUE,
+				build_catalogue_input("viewsWeekCount", "desc", None, None, 1, HOME_SCROLLER_COUNT),
+			)?,
+			build_api_request(&update_feed_url(1, HOME_SCROLLER_COUNT))?,
+			build_server_fn_request(
+				FN_CATALOGUE,
+				build_catalogue_input("createdAt", "desc", None, None, 1, HOME_SCROLLER_COUNT),
+			)?,
+			build_server_fn_request(
+				FN_CATALOGUE,
+				build_catalogue_input("createdAt", "desc", Some("JAPAN"), None, 1, HOME_SCROLLER_COUNT),
+			)?,
+			build_server_fn_request(
+				FN_CATALOGUE,
+				build_catalogue_input(
+					"latestChapterAt",
+					"desc",
+					Some("KOREA"),
+					None,
+					1,
+					HOME_SCROLLER_COUNT,
+				),
+			)?,
+			build_server_fn_request(
+				FN_CATALOGUE,
+				build_catalogue_input(
+					"latestChapterAt",
+					"desc",
+					Some("CHINA"),
+					None,
+					1,
+					HOME_SCROLLER_COUNT,
+				),
+			)?,
+		];
 
-		let featured: Vec<Manga> = day
-			.iter()
-			.take(HOME_FEATURED_COUNT)
-			.cloned()
-			.map(book_to_manga)
-			.collect();
+		let mut responses = Request::send_all(batch1).into_iter();
+
+		let day = match responses.next() {
+			Some(Ok(resp)) => parse_server_fn_response::<CatalogueResponse>(resp)?.books,
+			Some(Err(err)) => return Err(err.into()),
+			None => return Err(error!("InkStory: пустой ответ каталога")),
+		};
+
+		let parse_cat_books = |item: Option<core::result::Result<Response, aidoku::imports::net::RequestError>>| -> Vec<Book> {
+			item.and_then(|res| res.ok())
+				.and_then(|resp| parse_server_fn_response::<CatalogueResponse>(resp).ok())
+				.map(|cat| cat.books)
+				.unwrap_or_default()
+		};
+
+		let week = parse_cat_books(responses.next());
+		let feed_url = update_feed_url(1, HOME_SCROLLER_COUNT);
+		let updates = responses
+			.next()
+			.and_then(|res| res.ok())
+			.and_then(|resp| parse_api_response::<Vec<FeedItem>>(resp, &feed_url).ok())
+			.map(|items| items.into_iter().map(feed_item_to_manga).collect())
+			.unwrap_or_default();
+		let latest = parse_cat_books(responses.next());
+		let manga = parse_cat_books(responses.next());
+		let manhwa = parse_cat_books(responses.next());
+		let manhua = parse_cat_books(responses.next());
+
+		let featured_fallbacks: Vec<Book> = day.iter().take(HOME_FEATURED_COUNT).cloned().collect();
+		let mut detail_reqs = Vec::with_capacity(featured_fallbacks.len());
+		for book in &featured_fallbacks {
+			if let Ok(req) = build_server_fn_request(
+				FN_BOOK,
+				json!({
+					"slug": book.slug,
+					"createView": false,
+				}),
+			) {
+				detail_reqs.push(req);
+			}
+		}
+
+		let featured: Vec<Manga> = if detail_reqs.len() == featured_fallbacks.len() && !detail_reqs.is_empty() {
+			Request::send_all(detail_reqs)
+				.into_iter()
+				.zip(featured_fallbacks)
+				.map(|(res, fallback)| {
+					let detailed = res
+						.ok()
+						.and_then(|resp| parse_server_fn_response::<Book>(resp).ok());
+					featured_book_to_manga(detailed.unwrap_or(fallback))
+				})
+				.collect()
+		} else {
+			featured_fallbacks
+				.into_iter()
+				.map(featured_book_to_manga)
+				.collect()
+		};
+
 		let more_day: Vec<Manga> = day
 			.into_iter()
 			.skip(HOME_FEATURED_COUNT)
@@ -476,18 +569,20 @@ fn build_request(url: &str, accept: &str) -> Result<Request> {
 	Ok(req)
 }
 
-fn call_server_fn<T: DeserializeOwned>(fn_id: &str, data: Value) -> Result<T> {
+fn build_server_fn_request(fn_id: &str, data: Value) -> Result<Request> {
 	let payload = seroval_payload(&data);
 	let url = site_url(&format!(
 		"/_serverFn/{fn_id}?payload={}",
 		encode_uri_component(&payload)
 	));
-	let response = build_request(&url, "application/json")?
+	Ok(build_request(&url, "application/json")?
 		.header("x-tsr-serverFn", "true")
 		.header("Sec-Fetch-Dest", "empty")
 		.header("Sec-Fetch-Mode", "cors")
-		.header("Sec-Fetch-Site", "same-origin")
-		.send()?;
+		.header("Sec-Fetch-Site", "same-origin"))
+}
+
+fn parse_server_fn_response<T: DeserializeOwned>(response: Response) -> Result<T> {
 	let status = response.status_code();
 	let bytes = response.get_data()?;
 	if bytes_look_like_html(&bytes) {
@@ -508,10 +603,16 @@ fn call_server_fn<T: DeserializeOwned>(fn_id: &str, data: Value) -> Result<T> {
 	serde_json::from_value(result).map_err(|e| error!("InkStory parse error: {e}"))
 }
 
-fn fetch_api_json<T: DeserializeOwned>(url: &str) -> Result<T> {
-	let response = build_request(url, "application/json,text/plain,*/*")?
-		.header("X-Service-Name", SERVICE_NAME)
-		.send()?;
+fn call_server_fn<T: DeserializeOwned>(fn_id: &str, data: Value) -> Result<T> {
+	parse_server_fn_response(build_server_fn_request(fn_id, data)?.send()?)
+}
+
+fn build_api_request(url: &str) -> Result<Request> {
+	Ok(build_request(url, "application/json,text/plain,*/*")?
+		.header("X-Service-Name", SERVICE_NAME))
+}
+
+fn parse_api_response<T: DeserializeOwned>(response: Response, url: &str) -> Result<T> {
 	let status = response.status_code();
 	let bytes = response.get_data()?;
 	if !(200..400).contains(&status) {
@@ -522,6 +623,10 @@ fn fetch_api_json<T: DeserializeOwned>(url: &str) -> Result<T> {
 		let preview = preview(&bytes);
 		error!("InkStory API decode {url}: {e}; body: {preview}")
 	})
+}
+
+fn fetch_api_json<T: DeserializeOwned>(url: &str) -> Result<T> {
+	parse_api_response(build_api_request(url)?.send()?, url)
 }
 
 fn bytes_look_like_html(bytes: &[u8]) -> bool {
@@ -555,9 +660,10 @@ fn build_catalogue_input(
 	country: Option<&str>,
 	search: Option<&str>,
 	page: i32,
+	size: usize,
 ) -> Value {
 	let mut map = Map::new();
-	map.insert("size".to_string(), json!(PAGE_SIZE));
+	map.insert("size".to_string(), json!(size));
 	map.insert("page".to_string(), json!(api_page(page)));
 	map.insert("sort".to_string(), json!(sort));
 	map.insert("orderBy".to_string(), json!(order_by));
@@ -581,7 +687,7 @@ fn fetch_catalogue(
 	search: Option<&str>,
 	page: i32,
 ) -> Result<MangaPageResult> {
-	let input = build_catalogue_input(sort, order_by, country, search, page);
+	let input = build_catalogue_input(sort, order_by, country, search, page, PAGE_SIZE);
 	let response: CatalogueResponse = call_server_fn(FN_CATALOGUE, input)?;
 	let has_next_page = (page as usize) * PAGE_SIZE < (response.total.max(0) as usize);
 	Ok(MangaPageResult {
@@ -590,23 +696,11 @@ fn fetch_catalogue(
 	})
 }
 
-fn fetch_catalogue_books(
-	sort: &str,
-	order_by: &str,
-	country: Option<&str>,
-	page: i32,
-) -> Result<Vec<Book>> {
-	let input = build_catalogue_input(sort, order_by, country, None, page);
-	let response: CatalogueResponse = call_server_fn(FN_CATALOGUE, input)?;
-	Ok(response.books)
-}
-
-fn fetch_update_vec(page: i32) -> Result<Vec<Manga>> {
-	if let Ok(items) = fetch_update_items(page) {
-		return Ok(items.into_iter().map(feed_item_to_manga).collect());
-	}
-	let books = fetch_catalogue_books("latestChapterAt", "desc", None, page)?;
-	Ok(books.into_iter().map(book_to_manga).collect())
+fn update_feed_url(page: i32, size: usize) -> String {
+	api_url(&format!(
+		"/v2/chapter-update-feed?serviceName={SERVICE_NAME}&onlyBorderChapters=true&sort=updatedAt%2Cdesc&page={}&size={size}",
+		api_page(page)
+	))
 }
 
 fn fetch_update_feed(page: i32) -> Result<MangaPageResult> {
@@ -624,25 +718,41 @@ fn fetch_update_feed(page: i32) -> Result<MangaPageResult> {
 }
 
 fn fetch_update_items(page: i32) -> Result<Vec<FeedItem>> {
-	fetch_api_json(&api_url(&format!(
-		"/v2/chapter-update-feed?serviceName={SERVICE_NAME}&onlyBorderChapters=true&sort=updatedAt%2Cdesc&page={}&size={PAGE_SIZE}",
-		api_page(page)
-	)))
+	fetch_api_json(&update_feed_url(page, PAGE_SIZE))
+}
+
+fn featured_book_to_manga(book: Book) -> Manga {
+	let mut meta_parts = Vec::new();
+	if let Some(rating) = book.average_rating.filter(|r| *r > 0.0) {
+		meta_parts.push(format!("★ {rating:.2}"));
+	}
+	if let Some(country) = book.country.as_deref().and_then(country_label) {
+		meta_parts.push(country.to_string());
+	}
+	if let Some(year) = book.year.filter(|y| *y > 0) {
+		meta_parts.push(format!("{year}"));
+	}
+	if let Some(count) = book.chapters_count.filter(|c| *c > 0) {
+		meta_parts.push(format!("{count} глав"));
+	}
+	let meta_line = meta_parts.join(" · ");
+
+	let mut manga = book_to_manga(book);
+	if manga.authors.is_none() && !meta_line.is_empty() {
+		manga.authors = Some(alloc::vec![meta_line.clone()]);
+	}
+	if manga.description.is_none() && !meta_line.is_empty() {
+		manga.description = Some(meta_line);
+	}
+	manga
 }
 
 fn book_to_manga(book: Book) -> Manga {
 	let title = best_name(&book.name).unwrap_or_else(|| book.slug.clone());
 	let viewer = viewer_for(&book);
 	let mut tags = Vec::new();
-	if let Some(labels) = book.labels {
-		for label in labels {
-			if label.kind.as_deref() == Some("ADULT") {
-				continue;
-			}
-			if let Some(name) = label.name.filter(|s| !s.trim().is_empty()) {
-				tags.push(name);
-			}
-		}
+	if let Some(rating) = book.average_rating.filter(|r| *r > 0.0) {
+		tags.push(format!("★ {rating:.2}"));
 	}
 	if let Some(country) = book.country.as_deref().and_then(country_label) {
 		tags.push(country.to_string());
@@ -650,9 +760,27 @@ fn book_to_manga(book: Book) -> Manga {
 	if let Some(count) = book.chapters_count.filter(|c| *c > 0) {
 		tags.push(format!("{count} глав"));
 	}
-	if let Some(rating) = book.average_rating {
-		if rating > 0.0 {
-			tags.push(format!("{rating:.2}"));
+	if let Some(labels) = book.labels {
+		let mut extra = Vec::new();
+		for label in labels {
+			if label.kind.as_deref() == Some("ADULT") {
+				continue;
+			}
+			let Some(name) = label.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+				continue;
+			};
+			if label.kind.as_deref() == Some("GENRE") {
+				if !tags.contains(&name) {
+					tags.push(name);
+				}
+			} else if !extra.contains(&name) {
+				extra.push(name);
+			}
+		}
+		for name in extra {
+			if !tags.contains(&name) {
+				tags.push(name);
+			}
 		}
 	}
 
@@ -674,13 +802,31 @@ fn book_to_manga(book: Book) -> Manga {
 		artists,
 		authors,
 		url: Some(site_url(&format!("/content/{}", book.slug))),
-		description: book.description.filter(|s| !s.trim().is_empty()),
+		description: book
+			.description
+			.as_deref()
+			.and_then(clean_description),
 		status: map_status(book.status.as_deref()),
 		content_rating: map_content_rating(book.content_status.as_deref()),
 		viewer,
 		tags: if tags.is_empty() { None } else { Some(tags) },
 		..Default::default()
 	}
+}
+
+fn clean_description(raw: &str) -> Option<String> {
+	let mut out = String::new();
+	for line in raw.lines() {
+		let trimmed = line.trim();
+		if trimmed.is_empty() {
+			continue;
+		}
+		if !out.is_empty() {
+			out.push('\n');
+		}
+		out.push_str(trimmed);
+	}
+	if out.is_empty() { None } else { Some(out) }
 }
 
 fn extract_relation_names(relations: &[Relation], target_kind: &str) -> Vec<String> {
