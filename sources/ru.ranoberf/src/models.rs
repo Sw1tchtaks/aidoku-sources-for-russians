@@ -4,13 +4,31 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::Deserialize;
 
-pub const SITE_URL: &str = "https://xn--80ac9aeh6f.xn--p1ai";
+pub const DEFAULT_SITE_URL: &str = "https://xn--80acm4afj.xn--p1ai";
+pub const FALLBACK_SITE_URL: &str = "https://xn--80ac9aeh6f.xn--p1ai";
 
-// --- /v3/book ---
+// --- /v3/books & /v3/book ---
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PagesData {
+	#[serde(default)]
+	pub total_count: Option<i32>,
+	#[serde(default)]
+	pub page_count: Option<i32>,
+	#[serde(default)]
+	pub current_page: Option<i32>,
+	#[serde(default)]
+	pub per_page: Option<i32>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogEnvelope {
+	#[serde(default)]
 	pub items: Vec<CatalogItem>,
+	#[serde(default)]
+	pub pages_data: Option<PagesData>,
 }
 
 #[derive(Deserialize, Default)]
@@ -21,6 +39,7 @@ pub struct HomePageProps {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogItem {
 	pub id: i64,
 	pub title: String,
@@ -32,45 +51,46 @@ pub struct CatalogItem {
 	#[serde(default)]
 	pub status: Option<String>,
 	#[serde(default)]
-	pub likes: Option<i64>,
-	#[serde(default)]
-	pub dislikes: Option<i64>,
-	#[serde(default)]
 	pub vertical_image: Option<ImageRef>,
 }
 
 impl CatalogItem {
-	pub fn into_manga(self) -> Manga {
-		// Cover is intentionally None in the catalog. The /v3/book endpoint
-		// doesn't expose a stable cover URL, and the predictable
-		// /images/books/{id}/vertical-NN.jpeg form depends on a per-book
-		// upload number we can only get from the book page. The cover gets
-		// filled in once the user opens the manga (BookFull.verticalImage.url).
+	pub fn into_manga(self, base_url: &str) -> Manga {
 		let url = self
 			.url
 			.clone()
-			.unwrap_or_else(|| format!("{SITE_URL}/{}", self.slug));
+			.unwrap_or_else(|| format!("{base_url}/{}", self.slug));
+		let description = self
+			.description
+			.as_deref()
+			.map(strip_html)
+			.filter(|s| !s.is_empty());
 		Manga {
 			key: self.slug.clone(),
 			title: self.title,
 			cover: self
 				.vertical_image
 				.and_then(|image| image.url)
-				.map(|url| absolutize(&url)),
-			url: Some(absolutize(&url)),
+				.map(|url| absolutize(&url, base_url)),
+			url: Some(absolutize(&url, base_url)),
+			description,
 			status: parse_status(self.status.as_deref()),
+			viewer: Viewer::Vertical,
+			content_rating: ContentRating::Safe,
 			..Default::default()
 		}
 	}
 }
 
-fn absolutize(url: &str) -> String {
+pub fn absolutize(url: &str, base_url: &str) -> String {
 	if url.starts_with("http://") || url.starts_with("https://") {
 		url.to_string()
+	} else if let Some(rest) = url.strip_prefix("//") {
+		format!("https://{rest}")
 	} else if url.starts_with('/') {
-		format!("{SITE_URL}{url}")
+		format!("{base_url}{url}")
 	} else {
-		format!("{SITE_URL}/{url}")
+		format!("{base_url}/{url}")
 	}
 }
 
@@ -95,34 +115,6 @@ pub struct NextData<T> {
 pub struct NextProps<T> {
 	#[serde(rename = "pageProps")]
 	pub page_props: T,
-}
-
-#[derive(Deserialize)]
-pub struct BookPageProps {
-	#[serde(rename = "initialReduxState", default)]
-	pub initial_redux_state: Option<ReduxState>,
-}
-
-#[derive(Deserialize, Default)]
-pub struct ReduxState {
-	#[serde(default)]
-	pub data: ReduxData,
-}
-
-#[derive(Deserialize, Default)]
-pub struct ReduxData {
-	#[serde(rename = "bookPage", default)]
-	pub book_page: Option<BookPageData>,
-}
-
-// The book page in fact embeds book + chapters via a separate state slice.
-// However the obvious top-level keys are minimal — the full chapters array
-// lives in a sibling slice. Walk via serde_json::Value below.
-
-#[derive(Deserialize, Default)]
-pub struct BookPageData {
-	#[serde(rename = "bookId", default)]
-	pub book_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -177,8 +169,6 @@ pub struct ChapterDto {
 	pub title: Option<String>,
 	#[serde(default)]
 	pub url: Option<String>,
-	#[serde(rename = "numberChapter", default)]
-	pub number_chapter: Option<String>,
 	#[serde(rename = "chapterShortNumber", default)]
 	pub chapter_short_number: Option<f32>,
 	#[serde(default)]
@@ -194,7 +184,7 @@ pub struct ChapterDto {
 }
 
 impl ChapterDto {
-	pub fn into_chapter(self) -> Chapter {
+	pub fn into_chapter(self, base_url: &str) -> Chapter {
 		let chapter_number = self.chapter_short_number;
 		let volume_number = self.tom.map(|v| v as f32);
 		let date_uploaded = self.published_at.as_deref().and_then(parse_iso8601_loose);
@@ -202,8 +192,8 @@ impl ChapterDto {
 		let url = self
 			.url
 			.clone()
-			.map(|u| absolutize(&u))
-			.unwrap_or_else(|| format!("{SITE_URL}/chapter/{}", self.id));
+			.map(|u| absolutize(&u, base_url))
+			.unwrap_or_else(|| format!("{base_url}/chapter/{}", self.id));
 		// Locked: paid chapter the user hasn't bought. Free donate/sub chapters
 		// the user already paid for surface as is_user_paid=true.
 		let locked = (self.is_donate || self.is_subscription) && !self.is_user_paid;
@@ -220,13 +210,13 @@ impl ChapterDto {
 	}
 }
 
-pub fn merge_book_into(book: BookFull, mut current: Manga) -> Manga {
+pub fn merge_book_into(book: BookFull, mut current: Manga, base_url: &str) -> Manga {
 	current.key = book.slug.clone();
 	current.title = book.title;
 	if let Some(cover) = book.vertical_image.as_ref().and_then(|i| i.url.clone()) {
-		current.cover = Some(absolutize(&cover));
+		current.cover = Some(absolutize(&cover, base_url));
 	}
-	current.url = Some(format!("{SITE_URL}/{}", book.slug));
+	current.url = Some(format!("{base_url}/{}", book.slug));
 
 	// Description sometimes empty; combine with additionalInfo when present
 	// for richer context.

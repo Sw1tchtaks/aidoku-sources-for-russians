@@ -4,7 +4,7 @@ extern crate alloc;
 use aidoku::helpers::uri::encode_uri_component;
 use aidoku::imports::defaults::defaults_get;
 use aidoku::imports::html::{Document, Element, Html};
-use aidoku::imports::net::{Request, TimeUnit, set_rate_limit};
+use aidoku::imports::net::{Request, Response, TimeUnit, set_rate_limit};
 use aidoku::prelude::*;
 use aidoku::{
 	Chapter, ContentRating, DeepLinkHandler, DeepLinkResult, FilterValue, Home, HomeComponent,
@@ -13,6 +13,7 @@ use aidoku::{
 	Source, Viewer,
 	alloc::{String, Vec},
 };
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::ToString;
 
@@ -45,23 +46,27 @@ fn site_url(path: &str) -> String {
 	}
 }
 
-fn fetch_html(url: &str) -> Result<Document> {
+fn build_request(url: &str) -> Result<Request> {
 	let base = base_url();
-	let response = Request::get(url)?
-		.header(
-			"User-Agent",
-			"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-		)
+	Ok(Request::get(url)?
 		.header("Referer", &base)
 		.header("Accept", "text/html,*/*;q=0.8")
-		.header("Accept-Language", "ru,en;q=0.9")
-		.send()?;
+		.header("Accept-Language", "ru,en;q=0.9"))
+}
+
+fn parse_html_response(response: Response, url: &str) -> Result<Document> {
+	let base = base_url();
 	let status = response.status_code();
 	let bytes = response.get_data()?;
 	if !(200..400).contains(&status) {
 		return Err(error!("MangaBuff HTTP {status} for {url}"));
 	}
 	Html::parse_with_url(bytes, &base).map_err(|e| error!("MangaBuff parse: {:?}", e))
+}
+
+fn fetch_html(url: &str) -> Result<Document> {
+	let response = build_request(url)?.send()?;
+	parse_html_response(response, url)
 }
 
 /// Catalog tile = `<a class="cards__item" href="…/manga/{slug}">` with
@@ -340,7 +345,7 @@ struct MangaBuff;
 
 impl Source for MangaBuff {
 	fn new() -> Self {
-		set_rate_limit(2, 1, TimeUnit::Seconds);
+		set_rate_limit(8, 1, TimeUnit::Seconds);
 		Self
 	}
 
@@ -453,22 +458,83 @@ impl ListingProvider for MangaBuff {
 
 impl Home for MangaBuff {
 	fn get_home(&self) -> Result<HomeLayout> {
-		let doc = fetch_html(&base_url())?;
+		let home_url = base_url();
+		let manga_url = site_url("/types/manga");
+		let manhwa_url = site_url("/types/manxva");
+		let manhua_url = site_url("/types/manxya");
+
+		let batch1 = alloc::vec![
+			build_request(&home_url)?,
+			build_request(&manga_url)?,
+			build_request(&manhwa_url)?,
+			build_request(&manhua_url)?,
+		];
+		let mut responses = Request::send_all(batch1).into_iter();
+		let doc = match responses.next() {
+			Some(Ok(resp)) => parse_html_response(resp, &home_url)?,
+			Some(Err(err)) => return Err(err.into()),
+			None => return Err(error!("MangaBuff: empty home response")),
+		};
+
+		let parse_cat = |item: Option<core::result::Result<Response, aidoku::imports::net::RequestError>>,
+		                 url: &str|
+		 -> Vec<Manga> {
+			item.and_then(|res| res.ok())
+				.and_then(|resp| parse_html_response(resp, url).ok())
+				.map(|d| parse_catalog(&d).entries.into_iter().take(12).collect())
+				.unwrap_or_default()
+		};
+
+		let manga = parse_cat(responses.next(), &manga_url);
+		let manhwa = parse_cat(responses.next(), &manhwa_url);
+		let manhua = parse_cat(responses.next(), &manhua_url);
+
 		let popular = parse_home_section(&doc, 0);
 		let mut hot = parse_home_section(&doc, 1);
 		let mut latest = parse_home_section(&doc, 2);
-
 		let mut featured: Vec<Manga> = popular.iter().take(3).cloned().collect();
-		enrich_entries(&mut featured, 3);
-		// MangaBuff exposes only type + primary genre in home-card HTML. Fetch
-		// details for the six rows Aidoku actually renders in each MangaList so
-		// those cards carry the complete tag set without enriching all 20 items.
-		enrich_entries(&mut hot, 6);
-		enrich_entries(&mut latest, 6);
 
-		let manga = home_catalog("/types/manga").unwrap_or_default();
-		let manhwa = home_catalog("/types/manxva").unwrap_or_default();
-		let manhua = home_catalog("/types/manxya").unwrap_or_default();
+		// Deduplicate detail requests across featured (3), hot (6), and latest (6).
+		let mut unique_keys: Vec<String> = Vec::new();
+		for key in featured
+			.iter()
+			.map(|m| &m.key)
+			.chain(hot.iter().take(6).map(|m| &m.key))
+			.chain(latest.iter().take(6).map(|m| &m.key))
+		{
+			if !unique_keys.iter().any(|existing| existing == key) {
+				unique_keys.push(key.clone());
+			}
+		}
+
+		let mut detail_reqs = Vec::with_capacity(unique_keys.len());
+		let mut detail_urls = Vec::with_capacity(unique_keys.len());
+		for key in &unique_keys {
+			let url = site_url(&format!("/manga/{key}"));
+			if let Ok(req) = build_request(&url) {
+				detail_reqs.push(req);
+				detail_urls.push(url);
+			}
+		}
+
+		let mut details_by_key: BTreeMap<String, Document> = BTreeMap::new();
+		if detail_reqs.len() == unique_keys.len() && !detail_reqs.is_empty() {
+			for ((key, url), res) in unique_keys
+				.into_iter()
+				.zip(detail_urls)
+				.zip(Request::send_all(detail_reqs))
+			{
+				if let Ok(resp) = res {
+					if let Ok(detail_doc) = parse_html_response(resp, &url) {
+						details_by_key.insert(key, detail_doc);
+					}
+				}
+			}
+		}
+
+		apply_details(&mut featured, 3, &details_by_key);
+		apply_details(&mut hot, 6, &details_by_key);
+		apply_details(&mut latest, 6, &details_by_key);
 
 		Ok(HomeLayout {
 			components: alloc::vec![
@@ -516,10 +582,14 @@ impl Home for MangaBuff {
 	}
 }
 
-fn enrich_entries(entries: &mut [Manga], limit: usize) {
+fn apply_details(
+	entries: &mut [Manga],
+	limit: usize,
+	details_by_key: &BTreeMap<String, Document>,
+) {
 	for manga in entries.iter_mut().take(limit) {
-		if let Ok(details) = fetch_html(&site_url(&format!("/manga/{}", manga.key))) {
-			fill_details(&details, manga);
+		if let Some(detail_doc) = details_by_key.get(&manga.key) {
+			fill_details(detail_doc, manga);
 		}
 	}
 }
@@ -529,11 +599,6 @@ fn parse_home_section(doc: &Document, index: usize) -> Vec<Manga> {
 		.and_then(|list| list.into_iter().nth(index))
 		.map(|section| parse_tiles(&section))
 		.unwrap_or_default()
-}
-
-fn home_catalog(path: &str) -> Result<Vec<Manga>> {
-	let doc = fetch_html(&site_url(path))?;
-	Ok(parse_catalog(&doc).entries.into_iter().take(12).collect())
 }
 
 fn listing(id: &str, name: &str) -> Listing {
@@ -565,8 +630,8 @@ impl ImageRequestProvider for MangaBuff {
 		let base = base_url();
 		Ok(Request::get(url)?
 			.header(
-				"User-Agent",
-				"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+				"Accept",
+				"image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
 			)
 			.header("Referer", &base))
 	}

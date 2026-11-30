@@ -4,20 +4,22 @@ extern crate alloc;
 mod parser;
 
 use aidoku::helpers::uri::encode_uri_component;
-use aidoku::imports::defaults::defaults_get;
+use aidoku::imports::defaults::{DefaultValue, defaults_get, defaults_set};
 use aidoku::imports::html::{Document, Html};
 use aidoku::imports::net::{Request, TimeUnit, set_rate_limit};
 use aidoku::prelude::*;
 use aidoku::{
-	Chapter, DeepLinkHandler, DeepLinkResult, FilterValue, Home, HomeComponent, HomeComponentValue,
-	HomeLayout, ImageRequestProvider, Link, Listing, ListingKind, ListingProvider, Manga,
-	MangaPageResult, Page, PageContent, PageContext, Result, Source,
+	Chapter, DeepLinkHandler, DeepLinkResult, FilterValue, HashMap, Home, HomeComponent,
+	HomeComponentValue, HomeLayout, ImageRequestProvider, Link, Listing, ListingKind,
+	ListingProvider, Manga, MangaPageResult, Page, PageContent, PageContext, Result, Source,
+	WebLoginHandler,
 	alloc::{String, Vec},
 };
 use alloc::format;
 use alloc::string::ToString;
 
 const DEFAULT_BASE_URL: &str = "https://ranobes.com";
+const STORED_COOKIE_KEY: &str = "ranobes.cookie";
 const PAGE_SIZE: i32 = 10;
 // Each chapter list page = 1 HTTP request. Capped to 10 (≈250 chapters)
 // because previously walking 50 pages triggered DDoS-Guard 403s.
@@ -25,28 +27,63 @@ const CHAPTER_LIST_PAGES_CAP: i32 = 10;
 
 fn base_url() -> String {
 	let mut url = defaults_get::<String>("baseUrl").unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
-	if url.ends_with('/') {
+	while url.ends_with('/') {
 		url.pop();
 	}
 	url
 }
 
+fn stored_cookie() -> Option<String> {
+	defaults_get::<String>(STORED_COOKIE_KEY).filter(|s| !s.trim().is_empty())
+}
+
+fn manual_cookies() -> Option<String> {
+	defaults_get::<String>("manualCookies").filter(|s| !s.trim().is_empty())
+}
+
+fn attach_cookies(mut req: Request) -> Request {
+	match (manual_cookies(), stored_cookie()) {
+		(Some(m), Some(c)) => req = req.header("Cookie", &format!("{m}; {c}")),
+		(Some(m), None) => req = req.header("Cookie", &m),
+		(None, Some(c)) => req = req.header("Cookie", &c),
+		(None, None) => {}
+	}
+	req
+}
+
+fn is_browser_check_html(bytes: &[u8]) -> bool {
+	let n = bytes.len().min(2048);
+	let preview = String::from_utf8_lossy(&bytes[..n]);
+	preview.contains("vb_gate")
+		|| preview.contains("Проверяем браузер")
+		|| preview.contains("Одну минуту")
+		|| preview.contains("Just a moment")
+		|| preview.contains("DDoS-Guard")
+		|| preview.contains("cf-browser-verification")
+}
+
 fn fetch_html(url: &str) -> Result<Document> {
 	let base = base_url();
-	let response = Request::get(url)?
-		.header(
-			"User-Agent",
-			"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-		)
-		.header("Referer", &base)
+	// Omit User-Agent so Aidoku injects WKWebView's real UA consistently with WebView cookies.
+	let req = Request::get(url)?
+		.header("Referer", &format!("{base}/"))
 		.header(
 			"Accept",
 			"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 		)
 		.header("Accept-Language", "ru,en;q=0.9")
-		.send()?;
+		.header("Sec-Fetch-Dest", "document")
+		.header("Sec-Fetch-Mode", "navigate")
+		.header("Sec-Fetch-Site", "same-origin")
+		.header("Upgrade-Insecure-Requests", "1");
+	let response = attach_cookies(req).send()?;
 	let status = response.status_code();
 	let bytes = response.get_data()?;
+	if matches!(status, 403 | 429 | 503) || is_browser_check_html(&bytes) {
+		return Err(error!(
+			"Ranobes требует проверку браузера (HTTP {status}). Откройте Настройки → Ranobes → «Пройти проверку в WebView» и дождитесь загрузки каталога, либо вставьте Cookies из браузера."
+		));
+	}
 	if !(200..300).contains(&status) {
 		return Err(error!("Ranobes HTTP {} for {}", status, url));
 	}
@@ -126,52 +163,52 @@ impl Source for Ranobes {
 		let base = base_url();
 		let mut updated = manga;
 
-		if needs_details {
+		if needs_details || needs_chapters {
 			let details_url = parser::manga_url(&base, &key);
 			let doc = fetch_html(&details_url)?;
-			updated.url = Some(details_url);
-			parser::fill_details(&doc, &mut updated);
-		}
 
-		if needs_chapters {
-			let details_url = parser::manga_url(&base, &key);
-			let details_doc = fetch_html(&details_url)?;
-			let first_chapter_href = details_doc
-				.select_first(".chapters-scroll-list a")
-				.and_then(|el| el.attr("abs:href").or_else(|| el.attr("href")))
-				.or_else(|| {
-					details_doc
-						.select_first("a[href*='/chapters/']")
-						.and_then(|el| el.attr("abs:href").or_else(|| el.attr("href")))
-				});
-			let chapter_slug = first_chapter_href
-				.as_deref()
-				.and_then(parser::chapter_slug_from_link)
-				.map(|s| s.to_string());
-			let mut chapters: Vec<Chapter> = Vec::new();
-			if let Some(slug) = chapter_slug {
-				for page_num in 1..=CHAPTER_LIST_PAGES_CAP {
-					let url = format!("{base}/chapters/{slug}/page/{page_num}/");
-					let doc = fetch_html(&url)?;
-					let rows = doc
-						.select("div.cat_block.cat_line")
-						.map(|list| {
-							list.into_iter()
-								.filter_map(|el| parser::parse_chapter_row(&el))
-								.collect::<Vec<_>>()
-						})
-						.unwrap_or_default();
-					if rows.is_empty() {
-						break;
-					}
-					let exhausted = doc.select_first(".page_next a, a.page_next").is_none();
-					chapters.extend(rows);
-					if exhausted {
-						break;
+			if needs_details {
+				updated.url = Some(details_url);
+				parser::fill_details(&doc, &mut updated);
+			}
+
+			if needs_chapters {
+				let first_chapter_href = doc
+					.select_first(".chapters-scroll-list a")
+					.and_then(|el| el.attr("abs:href").or_else(|| el.attr("href")))
+					.or_else(|| {
+						doc.select_first("a[href*='/chapters/']")
+							.and_then(|el| el.attr("abs:href").or_else(|| el.attr("href")))
+					});
+				let chapter_slug = first_chapter_href
+					.as_deref()
+					.and_then(parser::chapter_slug_from_link)
+					.map(|s| s.to_string());
+				let mut chapters: Vec<Chapter> = Vec::new();
+				if let Some(slug) = chapter_slug {
+					for page_num in 1..=CHAPTER_LIST_PAGES_CAP {
+						let url = format!("{base}/chapters/{slug}/page/{page_num}/");
+						let page_doc = fetch_html(&url)?;
+						let rows = page_doc
+							.select("div.cat_block.cat_line")
+							.map(|list| {
+								list.into_iter()
+									.filter_map(|el| parser::parse_chapter_row(&el))
+									.collect::<Vec<_>>()
+							})
+							.unwrap_or_default();
+						if rows.is_empty() {
+							break;
+						}
+						let exhausted = page_doc.select_first(".page_next a, a.page_next").is_none();
+						chapters.extend(rows);
+						if exhausted {
+							break;
+						}
 					}
 				}
+				updated.chapters = Some(chapters);
 			}
-			updated.chapters = Some(chapters);
 		}
 
 		Ok(updated)
@@ -215,17 +252,8 @@ impl Home for Ranobes {
 	fn get_home(&self) -> Result<HomeLayout> {
 		let base = base_url();
 		let url = catalog_url(&base, 1);
-		// Ranobes is behind DDoS-Guard. The very first request from a fresh
-		// process often gets a 403 challenge; catalog tab works on retry once
-		// the user has any cached cookie. Don't propagate the failure as an
-		// error here — Aidoku would render a spinner-skeleton forever. Return
-		// an empty home with a static "Каталог" tile instead.
-		let entries = fetch_html(&url)
-			.map(|doc| parse_listing(&doc).entries)
-			.unwrap_or_else(|e| {
-				println!("[ranobes] home fetch failed (likely DDoS-Guard): {e:?}");
-				Vec::new()
-			});
+		let doc = fetch_html(&url)?;
+		let entries = parse_listing(&doc).entries;
 		let big_entries: Vec<Manga> = entries.iter().take(5).cloned().collect();
 		let scroller_entries: Vec<Link> = entries.into_iter().skip(5).map(Link::from).collect();
 		let components = alloc::vec![
@@ -257,12 +285,52 @@ impl Home for Ranobes {
 impl ImageRequestProvider for Ranobes {
 	fn get_image_request(&self, url: String, _context: Option<PageContext>) -> Result<Request> {
 		let base = base_url();
-		Ok(Request::get(url)?
+		let req = Request::get(url)?
 			.header(
-				"User-Agent",
-				"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+				"Accept",
+				"image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
 			)
-			.header("Referer", &base))
+			.header("Referer", &format!("{base}/"))
+			.header("Sec-Fetch-Dest", "image")
+			.header("Sec-Fetch-Mode", "no-cors");
+		Ok(attach_cookies(req))
+	}
+}
+
+impl WebLoginHandler for Ranobes {
+	fn handle_web_login(&self, _key: String, cookies: HashMap<String, String>) -> Result<bool> {
+		if cookies.is_empty() {
+			return Ok(false);
+		}
+		let has_clearance_or_auth = cookies.iter().any(|(name, _)| {
+			let lower = name.to_lowercase();
+			lower.contains("cf_clearance")
+				|| lower.contains("ddg")
+				|| lower.contains("vb")
+				|| lower.contains("dle_user")
+				|| lower.contains("auth")
+				|| lower.contains("token")
+		});
+		if !has_clearance_or_auth && cookies.len() < 2 {
+			println!(
+				"[ranobes] login: {} cookies, waiting for browser verification cookie",
+				cookies.len()
+			);
+			return Ok(false);
+		}
+
+		let mut header = String::new();
+		for (k, v) in cookies.iter() {
+			if !header.is_empty() {
+				header.push_str("; ");
+			}
+			header.push_str(k);
+			header.push('=');
+			header.push_str(v);
+		}
+		defaults_set(STORED_COOKIE_KEY, DefaultValue::String(header));
+		println!("[ranobes] login: stored {} cookies", cookies.len());
+		Ok(true)
 	}
 }
 
@@ -288,5 +356,6 @@ register_source!(
 	ListingProvider,
 	Home,
 	ImageRequestProvider,
+	WebLoginHandler,
 	DeepLinkHandler
 );

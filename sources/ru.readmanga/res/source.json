@@ -2,7 +2,7 @@
 	"info": {
 		"id": "ru.readmanga",
 		"name": "ReadManga",
-		"version": 9,
+		"version": 10,
 		"url": "https://a.zazaza.me",
 		"contentRating": 1,
 		"languages": ["ru"]

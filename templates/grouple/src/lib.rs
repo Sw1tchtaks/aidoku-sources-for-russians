@@ -7,7 +7,7 @@ mod parser;
 use aidoku::helpers::uri::encode_uri_component;
 use aidoku::imports::defaults::{DefaultValue, defaults_get, defaults_set};
 use aidoku::imports::html::{Document, Html};
-use aidoku::imports::net::{Request, TimeUnit, set_rate_limit};
+use aidoku::imports::net::{Request, Response, TimeUnit, set_rate_limit};
 use aidoku::prelude::*;
 use aidoku::{
 	Chapter, FilterValue, HashMap, Home, HomeComponent, HomeComponentValue, HomeLayout,
@@ -86,6 +86,29 @@ fn manual_cookies<C: Config>() -> Option<String> {
 	}
 }
 
+fn has_auth<C: Config>() -> bool {
+	manual_cookies::<C>().is_some()
+		|| stored_cookie::<C>().is_some()
+		|| stored_token::<C>().is_some()
+}
+
+fn attach_auth_headers<C: Config>(mut req: Request) -> Request {
+	// Cookie precedence: manual paste wins (it's the user's own logged-in
+	// session, byte-for-byte), otherwise replay whatever the WebView
+	// captured. Fold them together when both are set so cookies set by
+	// post-login navigation don't get dropped.
+	match (manual_cookies::<C>(), stored_cookie::<C>()) {
+		(Some(m), Some(c)) => req = req.header("Cookie", &format!("{m}; {c}")),
+		(Some(m), None) => req = req.header("Cookie", &m),
+		(None, Some(c)) => req = req.header("Cookie", &c),
+		(None, None) => {}
+	}
+	if let Some(t) = stored_token::<C>() {
+		req = req.header("Authorization", &format!("Bearer {t}"));
+	}
+	req
+}
+
 impl<C: Config> Grouple<C> {
 	fn base_url() -> String {
 		let mut url =
@@ -98,7 +121,7 @@ impl<C: Config> Grouple<C> {
 
 	fn build_request(url: &str) -> Result<Request> {
 		let base = Self::base_url();
-		let mut req = Request::get(url)?
+		let req = Request::get(url)?
 			.header("User-Agent", C::USER_AGENT)
 			.header("Referer", &base)
 			.header(
@@ -106,31 +129,22 @@ impl<C: Config> Grouple<C> {
 				"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 			)
 			.header("Accept-Language", "ru,en;q=0.9");
-		// Cookie precedence: manual paste wins (it's the user's own logged-in
-		// session, byte-for-byte), otherwise replay whatever the WebView
-		// captured. Fold them together when both are set so cookies set by
-		// post-login navigation don't get dropped.
-		match (manual_cookies::<C>(), stored_cookie::<C>()) {
-			(Some(m), Some(c)) => req = req.header("Cookie", &format!("{m}; {c}")),
-			(Some(m), None) => req = req.header("Cookie", &m),
-			(None, Some(c)) => req = req.header("Cookie", &c),
-			(None, None) => {}
-		}
-		if let Some(t) = stored_token::<C>() {
-			req = req.header("Authorization", &format!("Bearer {t}"));
-		}
-		Ok(req)
+		Ok(attach_auth_headers::<C>(req))
 	}
 
-	fn fetch_html(url: &str) -> Result<Document> {
+	fn parse_html_response(response: Response, url: &str) -> Result<Document> {
 		let base = Self::base_url();
-		let response = Self::build_request(url)?.send()?;
 		let status = response.status_code();
 		let bytes = response.get_data()?;
 		if !(200..400).contains(&status) {
 			return Err(error!("{} HTTP {} for {}", C::NAME, status, url));
 		}
 		Html::parse_with_url(bytes, &base).map_err(|e| error!("{} parse error: {:?}", C::NAME, e))
+	}
+
+	fn fetch_html(url: &str) -> Result<Document> {
+		let response = Self::build_request(url)?.send()?;
+		Self::parse_html_response(response, url)
 	}
 
 	fn parse_listing(doc: &Document) -> MangaPageResult {
@@ -143,17 +157,27 @@ impl<C: Config> Grouple<C> {
 					.collect::<Vec<_>>()
 			})
 			.unwrap_or_default();
-		let has_next_page = doc.select_first("a.nextLink").is_some();
+		let has_next_page = doc.select_first("a.nextLink").is_some()
+			|| doc
+				.select_first(".pagination a.page-link i.fa-chevron-right")
+				.is_some()
+			|| doc
+				.select_first(".pagination .page-item.active + .page-item a.page-link")
+				.is_some();
 		MangaPageResult {
 			entries,
 			has_next_page,
 		}
 	}
 
-	fn fetch_listing(sort_type: &str, page: i32) -> Result<MangaPageResult> {
+	fn listing_url(sort_type: &str, page: i32) -> String {
 		let base = Self::base_url();
 		let offset = PAGE_SIZE * (page - 1).max(0);
-		let url = format!("{base}/list?sortType={sort_type}&offset={offset}");
+		format!("{base}/list?sortType={sort_type}&offset={offset}")
+	}
+
+	fn fetch_listing(sort_type: &str, page: i32) -> Result<MangaPageResult> {
+		let url = Self::listing_url(sort_type, page);
 		let doc = Self::fetch_html(&url)?;
 		Ok(Self::parse_listing(&doc))
 	}
@@ -161,7 +185,7 @@ impl<C: Config> Grouple<C> {
 
 impl<C: Config> Source for Grouple<C> {
 	fn new() -> Self {
-		set_rate_limit(2, 1, TimeUnit::Seconds);
+		set_rate_limit(6, 1, TimeUnit::Seconds);
 		Self::default()
 	}
 
@@ -226,18 +250,47 @@ impl<C: Config> Source for Grouple<C> {
 		let response = Self::build_request(&url)?.send()?;
 		let status = response.status_code();
 		let bytes = response.get_data()?;
+		let html = String::from_utf8_lossy(&bytes).into_owned();
+
+		if status == 404 && (html.contains("deleted1.png") || html.contains("rm_h.readerInit")) {
+			if has_auth::<C>() {
+				return Err(error!(
+					"{}: глава удалена или недоступна (HTTP 404).",
+					C::NAME
+				));
+			} else {
+				return Err(error!(
+					"{}: глава скрыта или требует авторизации (HTTP 404). Войдите в аккаунт в настройках источника.",
+					C::NAME
+				));
+			}
+		}
+
 		if !(200..400).contains(&status) {
 			return Err(error!("{} HTTP {} for {}", C::NAME, status, url));
 		}
-		let html = String::from_utf8_lossy(&bytes).into_owned();
+
 		let urls = pages::extract_pages(&html, &base);
 		if urls.is_empty() {
-			println!(
-				"[{}] no pages parsed for {} (possible reader format change)",
-				C::NAME,
-				chapter.key
-			);
+			let lower = html.to_lowercase();
+			if lower.contains("платный доступ") || lower.contains("премиум") {
+				return Err(error!(
+					"{}: глава доступна только по платной подписке / премиум-доступу",
+					C::NAME
+				));
+			}
+			if lower.contains("internal/auth") || lower.contains("авторизуйтесь") {
+				return Err(error!(
+					"{}: для чтения главы требуется вход в аккаунт в настройках источника",
+					C::NAME
+				));
+			}
+			return Err(error!(
+				"{}: не удалось загрузить страницы главы",
+				C::NAME
+			));
 		}
+
 		Ok(urls
 			.into_iter()
 			.map(|u| Page {
@@ -263,23 +316,62 @@ impl<C: Config> ListingProvider for Grouple<C> {
 
 impl<C: Config> Home for Grouple<C> {
 	fn get_home(&self) -> Result<HomeLayout> {
-		let popular = Self::fetch_listing("popularity", 1)?.entries;
-		let latest = Self::fetch_listing("updated", 1)
-			.map(|r| r.entries)
-			.unwrap_or_default();
-		let new = Self::fetch_listing("created", 1)
-			.map(|r| r.entries)
-			.unwrap_or_default();
-		let top = Self::fetch_listing("rate", 1)
-			.map(|r| r.entries)
-			.unwrap_or_default();
+		let sorts = ["popularity", "updated", "created", "rate"];
+		let mut batch1 = Vec::with_capacity(sorts.len());
+		let mut urls = Vec::with_capacity(sorts.len());
+		for sort in sorts {
+			let url = Self::listing_url(sort, 1);
+			batch1.push(Self::build_request(&url)?);
+			urls.push(url);
+		}
 
-		let featured: Vec<Manga> = popular
-			.iter()
-			.take(HOME_FEATURED_COUNT)
-			.cloned()
-			.map(|m| self.get_manga_update(m.clone(), true, false).unwrap_or(m))
-			.collect();
+		let mut responses = Request::send_all(batch1).into_iter();
+		let popular = match responses.next() {
+			Some(Ok(resp)) => Self::parse_html_response(resp, &urls[0])
+				.map(|doc| Self::parse_listing(&doc).entries)?,
+			Some(Err(err)) => return Err(err.into()),
+			None => return Err(error!("{}: empty listing response", C::NAME)),
+		};
+
+		let parse_optional = |item: Option<core::result::Result<Response, aidoku::imports::net::RequestError>>,
+		                      url: &str|
+		 -> Vec<Manga> {
+			item.and_then(|res| res.ok())
+				.and_then(|resp| Self::parse_html_response(resp, url).ok())
+				.map(|doc| Self::parse_listing(&doc).entries)
+				.unwrap_or_default()
+		};
+
+		let latest = parse_optional(responses.next(), &urls[1]);
+		let new = parse_optional(responses.next(), &urls[2]);
+		let top = parse_optional(responses.next(), &urls[3]);
+
+		let base = Self::base_url();
+		let featured_fallbacks: Vec<Manga> = popular.iter().take(HOME_FEATURED_COUNT).cloned().collect();
+		let mut detail_reqs = Vec::with_capacity(featured_fallbacks.len());
+		for manga in &featured_fallbacks {
+			let url = format!("{base}{}", manga.key);
+			if let Ok(req) = Self::build_request(&url) {
+				detail_reqs.push(req);
+			}
+		}
+
+		let featured: Vec<Manga> = if detail_reqs.len() == featured_fallbacks.len() && !detail_reqs.is_empty() {
+			Request::send_all(detail_reqs)
+				.into_iter()
+				.zip(featured_fallbacks)
+				.map(|(res, fallback)| {
+					let url = format!("{base}{}", fallback.key);
+					res.ok()
+						.and_then(|resp| Self::parse_html_response(resp, &url).ok())
+						.map(|doc| parser::parse_details(&doc, &base, &fallback.key, fallback.clone()))
+						.unwrap_or(fallback)
+				})
+				.collect()
+		} else {
+			featured_fallbacks
+		};
+
 		let more_popular: Vec<Manga> = popular
 			.into_iter()
 			.skip(HOME_FEATURED_COUNT)
@@ -351,23 +443,13 @@ fn push_home_scroller(
 impl<C: Config> ImageRequestProvider for Grouple<C> {
 	fn get_image_request(&self, url: String, _context: Option<PageContext>) -> Result<Request> {
 		let base = Self::base_url();
-		let mut req = Request::get(url)?
-			.header("User-Agent", "Mozilla/5.0 (Windows NT 6.3; WOW64)")
+		let req = Request::get(url)?
+			.header(
+				"Accept",
+				"image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+			)
 			.header("Referer", &base);
-		// Cookie precedence: manual paste wins (it's the user's own logged-in
-		// session, byte-for-byte), otherwise replay whatever the WebView
-		// captured. Fold them together when both are set so cookies set by
-		// post-login navigation don't get dropped.
-		match (manual_cookies::<C>(), stored_cookie::<C>()) {
-			(Some(m), Some(c)) => req = req.header("Cookie", &format!("{m}; {c}")),
-			(Some(m), None) => req = req.header("Cookie", &m),
-			(None, Some(c)) => req = req.header("Cookie", &c),
-			(None, None) => {}
-		}
-		if let Some(t) = stored_token::<C>() {
-			req = req.header("Authorization", &format!("Bearer {t}"));
-		}
-		Ok(req)
+		Ok(attach_auth_headers::<C>(req))
 	}
 }
 

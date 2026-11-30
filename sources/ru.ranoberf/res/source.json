@@ -2,12 +2,14 @@
 	"info": {
 		"id": "ru.ranoberf",
 		"name": "Ранобэ.рф",
-		"version": 4,
-		"url": "https://xn--80ac9aeh6f.xn--p1ai",
+		"version": 5,
+		"url": "https://xn--80acm4afj.xn--p1ai",
 		"contentRating": 1,
 		"languages": ["ru"]
 	},
 	"listings": [
-		{"id": "popular", "name": "Каталог"}
+		{"id": "popular", "name": "Популярное"},
+		{"id": "rating", "name": "Высокий рейтинг"},
+		{"id": "new", "name": "Новинки"}
 	]
 }

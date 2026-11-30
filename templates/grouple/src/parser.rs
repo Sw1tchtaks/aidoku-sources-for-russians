@@ -391,6 +391,11 @@ pub fn parse_chapter_row(
 		.and_then(|e| e.attr("data-num"))
 		.and_then(|s| s.parse::<f32>().ok())
 		.map(|n| n / 10.0);
+	let volume_number = item_title
+		.as_ref()
+		.and_then(|e| e.attr("data-vol"))
+		.or_else(|| el.attr("data-vol"))
+		.and_then(|s| s.parse::<f32>().ok());
 
 	let mut name = link.text().unwrap_or_default();
 	name = name.trim_end_matches(" \u{043d}\u{043e}\u{0432}\u{043e}\u{0435}").trim().to_string();
@@ -414,6 +419,7 @@ pub fn parse_chapter_row(
 		key,
 		title: if name.is_empty() { None } else { Some(name) },
 		chapter_number,
+		volume_number,
 		date_uploaded,
 		scanlators,
 		url: Some(url),

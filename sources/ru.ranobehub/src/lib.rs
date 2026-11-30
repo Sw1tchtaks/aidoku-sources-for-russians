@@ -5,7 +5,7 @@ mod models;
 
 use aidoku::helpers::uri::encode_uri_component;
 use aidoku::imports::html::Html;
-use aidoku::imports::net::{Request, TimeUnit, set_rate_limit};
+use aidoku::imports::net::{Request, Response, TimeUnit, set_rate_limit};
 use aidoku::prelude::*;
 use aidoku::{
 	Chapter, ContentRating, DeepLinkHandler, DeepLinkResult, FilterValue, Home, HomeComponent,
@@ -26,15 +26,15 @@ use models::{
 const API_URL: &str = "https://ranobehub.org/api";
 const CHAPTERS_PAGE_LIMIT: i32 = 200;
 const MAX_CHAPTER_PAGES: i32 = 25;
-const USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 
-fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>> {
-	let response = Request::get(url)?
-		.header("User-Agent", USER_AGENT)
+fn build_request(url: &str, accept: &str) -> Result<Request> {
+	Ok(Request::get(url)?
 		.header("Referer", SITE_URL)
 		.header("Accept", accept)
-		.header("Accept-Language", "ru,en;q=0.9")
-		.send()?;
+		.header("Accept-Language", "ru,en;q=0.9"))
+}
+
+fn read_response(response: Response, url: &str) -> Result<Vec<u8>> {
 	let status = response.status_code();
 	let bytes = response.get_data()?;
 	if !(200..300).contains(&status) {
@@ -45,24 +45,41 @@ fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>> {
 	Ok(bytes)
 }
 
-fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T> {
-	let bytes = fetch_bytes(url, "application/json")?;
+fn parse_json_response<T: DeserializeOwned>(response: Response, url: &str) -> Result<T> {
+	let bytes = read_response(response, url)?;
 	serde_json::from_slice(&bytes).map_err(|e| {
 		let preview = preview(&bytes);
 		error!("RanobeHub decode {url}: {e}; body: {preview}")
 	})
 }
 
-fn fetch_catalog(sort: &str, page: i32) -> Result<MangaPageResult> {
-	let page = page.max(1);
-	let url = format!("{API_URL}/catalog?page={page}&sort={sort}");
-	let envelope: CatalogEnvelope = fetch_json(&url)?;
+fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>> {
+	let response = build_request(url, accept)?.send()?;
+	read_response(response, url)
+}
+
+fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T> {
+	let response = build_request(url, "application/json")?.send()?;
+	parse_json_response(response, url)
+}
+
+fn catalog_url(sort: &str, page: i32) -> String {
+	format!("{API_URL}/catalog?page={}&sort={sort}", page.max(1))
+}
+
+fn catalog_from_envelope(envelope: CatalogEnvelope) -> MangaPageResult {
 	let entries: Vec<Manga> = envelope.items.into_iter().map(|i| i.into_manga()).collect();
 	let has_next_page = envelope.page < envelope.pages && !entries.is_empty();
-	Ok(MangaPageResult {
+	MangaPageResult {
 		entries,
 		has_next_page,
-	})
+	}
+}
+
+fn fetch_catalog(sort: &str, page: i32) -> Result<MangaPageResult> {
+	let url = catalog_url(sort, page);
+	let envelope: CatalogEnvelope = fetch_json(&url)?;
+	Ok(catalog_from_envelope(envelope))
 }
 
 fn preview(bytes: &[u8]) -> String {
@@ -74,7 +91,7 @@ struct RanobeHub;
 
 impl Source for RanobeHub {
 	fn new() -> Self {
-		set_rate_limit(2, 1, TimeUnit::Seconds);
+		set_rate_limit(6, 1, TimeUnit::Seconds);
 		Self
 	}
 
@@ -256,16 +273,37 @@ impl ListingProvider for RanobeHub {
 
 impl Home for RanobeHub {
 	fn get_home(&self) -> Result<HomeLayout> {
-		let popular = fetch_catalog("popular", 1)?.entries;
-		let updated = fetch_catalog("updated", 1)
-			.map(|r| r.entries)
-			.unwrap_or_default();
-		let rating = fetch_catalog("rating", 1)
-			.map(|r| r.entries)
-			.unwrap_or_default();
-		let newest = fetch_catalog("new", 1)
-			.map(|r| r.entries)
-			.unwrap_or_default();
+		let sorts = ["popular", "updated", "rating", "new"];
+		let mut urls = Vec::with_capacity(sorts.len());
+		let mut reqs = Vec::with_capacity(sorts.len());
+		for sort in sorts {
+			let url = catalog_url(sort, 1);
+			reqs.push(build_request(&url, "application/json")?);
+			urls.push(url);
+		}
+
+		let mut responses = Request::send_all(reqs).into_iter();
+		let popular = match responses.next() {
+			Some(Ok(resp)) => catalog_from_envelope(
+				parse_json_response::<CatalogEnvelope>(resp, &urls[0])?,
+			)
+			.entries,
+			Some(Err(err)) => return Err(err.into()),
+			None => return Err(error!("RanobeHub: empty catalog response")),
+		};
+
+		let parse_optional = |item: Option<core::result::Result<Response, aidoku::imports::net::RequestError>>,
+		                      url: &str|
+		 -> Vec<Manga> {
+			item.and_then(|res| res.ok())
+				.and_then(|resp| parse_json_response::<CatalogEnvelope>(resp, url).ok())
+				.map(|env| catalog_from_envelope(env).entries)
+				.unwrap_or_default()
+		};
+
+		let updated = parse_optional(responses.next(), &urls[1]);
+		let rating = parse_optional(responses.next(), &urls[2]);
+		let newest = parse_optional(responses.next(), &urls[3]);
 
 		let big_entries: Vec<Manga> = popular.iter().take(3).cloned().collect();
 		let more_popular: Vec<Manga> = popular.into_iter().skip(3).collect();
@@ -341,7 +379,10 @@ fn push_scroller(
 impl ImageRequestProvider for RanobeHub {
 	fn get_image_request(&self, url: String, _context: Option<PageContext>) -> Result<Request> {
 		Ok(Request::get(url)?
-			.header("User-Agent", USER_AGENT)
+			.header(
+				"Accept",
+				"image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+			)
 			.header("Referer", SITE_URL))
 	}
 }
