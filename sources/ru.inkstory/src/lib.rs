@@ -143,12 +143,23 @@ impl Source for InkStory {
 		page: i32,
 		_filters: Vec<FilterValue>,
 	) -> Result<MangaPageResult> {
-		let search = query
-			.as_ref()
-			.map(|q| q.trim())
-			.filter(|q| !q.is_empty())
-			.map(|q| q.to_string());
-		fetch_catalogue("viewsCount", "desc", None, search.as_deref(), page)
+		let Some(q) = query.as_deref().map(str::trim).filter(|q| !q.is_empty()) else {
+			return fetch_catalogue("viewsCount", "desc", None, None, page);
+		};
+		if q.contains("/content/") {
+			if let Some(slug) = content_slug(q) {
+				if let Ok(book) = fetch_book(&slug) {
+					return Ok(MangaPageResult {
+						entries: alloc::vec![book_to_manga(book)],
+						has_next_page: false,
+					});
+				}
+			}
+		}
+		if page > 1 {
+			return fetch_catalogue("viewsCount", "desc", None, Some(q), page);
+		}
+		search_first_page(q)
 	}
 
 	fn get_manga_update(
@@ -459,11 +470,13 @@ impl WebLoginHandler for InkStory {
 		}
 		let has_verified_cookie = cookies.iter().any(|(name, value)| {
 			let lower = name.to_lowercase();
-			if lower.contains("verification") {
+			if lower.contains("anubis")
+				|| lower.contains("verification")
+				|| lower.starts_with("__ddg")
+			{
 				return false;
 			}
-			lower.contains("anubis-auth")
-				|| lower.contains("auth")
+			lower.contains("auth")
 				|| lower.contains("token")
 				|| lower.contains("session")
 				|| lower.contains("access")
@@ -694,6 +707,114 @@ fn fetch_catalogue(
 		entries: response.books.into_iter().map(book_to_manga).collect(),
 		has_next_page,
 	})
+}
+
+fn search_first_page(query: &str) -> Result<MangaPageResult> {
+	let cat_req = build_server_fn_request(
+		FN_CATALOGUE,
+		build_catalogue_input("viewsCount", "desc", None, Some(query), 1, PAGE_SIZE),
+	)?;
+	let slug_candidate = slugify_ascii(query);
+
+	let (catalogue, direct_book) = if let Some(slug) = slug_candidate {
+		let book_req = build_server_fn_request(
+			FN_BOOK,
+			json!({
+				"slug": slug,
+				"createView": false,
+			}),
+		)?;
+		let mut responses = Request::send_all(alloc::vec![cat_req, book_req]).into_iter();
+		let cat = match responses.next() {
+			Some(Ok(resp)) => parse_server_fn_response::<CatalogueResponse>(resp)?,
+			Some(Err(err)) => return Err(err.into()),
+			None => return Err(error!("InkStory: пустой ответ поиска")),
+		};
+		let book = responses
+			.next()
+			.and_then(|res| res.ok())
+			.and_then(|resp| parse_server_fn_response::<Book>(resp).ok());
+		(cat, book)
+	} else {
+		let cat = parse_server_fn_response::<CatalogueResponse>(cat_req.send()?)?;
+		(cat, None)
+	};
+
+	let has_next_page = PAGE_SIZE < (catalogue.total.max(0) as usize);
+	let mut books = catalogue.books;
+
+	if let Some(book) = direct_book {
+		books.retain(|b| b.slug != book.slug);
+		books.insert(0, book);
+	}
+
+	let q_lower = query.to_lowercase();
+	if !books.is_empty() && !books.iter().any(|b| book_matches_query_exact(b, &q_lower)) {
+		if let Some(first_id) = books.first().and_then(|b| b.id.clone()) {
+			if let Ok(related) = call_server_fn::<CatalogueResponse>(
+				FN_CATALOGUE,
+				json!({
+					"size": 10,
+					"page": 0,
+					"relatedBookId": first_id,
+					"search": query,
+				}),
+			) {
+				let mut prepend = Vec::new();
+				for rel_book in related.books {
+					if !books.iter().any(|b| b.slug == rel_book.slug)
+						&& !prepend.iter().any(|b: &Book| b.slug == rel_book.slug)
+					{
+						prepend.push(rel_book);
+					}
+				}
+				if !prepend.is_empty() {
+					prepend.extend(books);
+					books = prepend;
+				}
+			}
+		}
+	}
+
+	Ok(MangaPageResult {
+		entries: books.into_iter().map(book_to_manga).collect(),
+		has_next_page,
+	})
+}
+
+fn slugify_ascii(query: &str) -> Option<String> {
+	if !query.is_ascii() {
+		return None;
+	}
+	let mut slug = String::with_capacity(query.len());
+	let mut last_dash = true;
+	for byte in query.bytes() {
+		if byte.is_ascii_alphanumeric() {
+			slug.push((byte as char).to_ascii_lowercase());
+			last_dash = false;
+		} else if !last_dash {
+			slug.push('-');
+			last_dash = true;
+		}
+	}
+	while slug.ends_with('-') {
+		slug.pop();
+	}
+	if slug.len() >= 3 { Some(slug) } else { None }
+}
+
+fn book_matches_query_exact(book: &Book, query_lower: &str) -> bool {
+	if book.slug.to_lowercase() == query_lower {
+		return true;
+	}
+	[
+		book.name.ru.as_deref(),
+		book.name.en.as_deref(),
+		book.name.original.as_deref(),
+	]
+	.into_iter()
+	.flatten()
+	.any(|title| title.trim().to_lowercase() == query_lower)
 }
 
 fn update_feed_url(page: i32, size: usize) -> String {
