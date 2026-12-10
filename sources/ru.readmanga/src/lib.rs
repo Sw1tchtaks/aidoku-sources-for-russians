@@ -12,6 +12,7 @@ impl Config for RuReadManga {
 	const DEFAULT_BASE_URL: &'static str = "https://a.zazaza.me";
 	const ENABLE_MANUAL_COOKIES: bool = false;
 	const ENABLE_AUTH_TOKEN: bool = false;
+	const USE_CATALOG_API: bool = true;
 }
 
 register_source!(

@@ -1,6 +1,7 @@
 #![no_std]
 extern crate alloc;
 
+mod catalog;
 mod pages;
 mod parser;
 
@@ -32,6 +33,11 @@ pub trait Config: 'static {
 	const ENABLE_MANUAL_COOKIES: bool = true;
 	/// Whether to replay the optional Grouple JWT setting.
 	const ENABLE_AUTH_TOKEN: bool = true;
+	/// Read catalog listings from the JSON `/api/catalog/search` endpoint
+	/// instead of the `/list` HTML. Needed for sites whose catalog page is
+	/// rendered on the client (ReadManga since late 2026). The HTML list is
+	/// still used as a fallback when the API call fails.
+	const USE_CATALOG_API: bool = false;
 }
 
 const PAGE_SIZE: i32 = 50;
@@ -176,10 +182,91 @@ impl<C: Config> Grouple<C> {
 		format!("{base}/list?sortType={sort_type}&offset={offset}")
 	}
 
-	fn fetch_listing(sort_type: &str, page: i32) -> Result<MangaPageResult> {
+	fn catalog_api_url(sort_type: &str, page: i32, query: Option<&str>) -> String {
+		let base = Self::base_url();
+		let offset = PAGE_SIZE * (page - 1).max(0);
+		let sort = catalog::api_sort(sort_type);
+		let mut url = format!("{base}/api/catalog/search?offset={offset}&sortType={sort}");
+		if let Some(q) = query {
+			url.push_str("&q=");
+			url.push_str(&encode_uri_component(q));
+		}
+		url
+	}
+
+	fn build_api_request(url: &str) -> Result<Request> {
+		let base = Self::base_url();
+		let req = Request::get(url)?
+			.header("User-Agent", C::USER_AGENT)
+			.header("Referer", &format!("{base}/list"))
+			.header("Accept", "application/json, text/plain, */*")
+			.header("Accept-Language", "ru,en;q=0.9");
+		Ok(attach_auth_headers::<C>(req))
+	}
+
+	fn parse_api_response(response: Response, url: &str) -> Result<MangaPageResult> {
+		let status = response.status_code();
+		let bytes = response.get_data()?;
+		if !(200..300).contains(&status) {
+			return Err(error!("{} HTTP {} for {}", C::NAME, status, url));
+		}
+		let data: catalog::CatalogResponse = serde_json::from_slice(&bytes)
+			.map_err(|e| error!("{} catalog decode error: {}", C::NAME, e))?;
+		let base = Self::base_url();
+		let list = data.list.unwrap_or_default();
+		let count = list.len() as i64;
+		let entries: Vec<Manga> = list
+			.into_iter()
+			.filter_map(|item| catalog::to_manga(item, &base))
+			.collect();
+		let has_next_page = count > 0 && data.offset + count < data.total;
+		Ok(MangaPageResult {
+			entries,
+			has_next_page,
+		})
+	}
+
+	fn fetch_api_listing(sort_type: &str, page: i32) -> Result<MangaPageResult> {
+		let url = Self::catalog_api_url(sort_type, page, None);
+		let response = Self::build_api_request(&url)?.send()?;
+		Self::parse_api_response(response, &url)
+	}
+
+	fn fetch_html_listing(sort_type: &str, page: i32) -> Result<MangaPageResult> {
 		let url = Self::listing_url(sort_type, page);
 		let doc = Self::fetch_html(&url)?;
 		Ok(Self::parse_listing(&doc))
+	}
+
+	fn fetch_listing(sort_type: &str, page: i32) -> Result<MangaPageResult> {
+		if C::USE_CATALOG_API {
+			match Self::fetch_api_listing(sort_type, page) {
+				Ok(result) if !result.entries.is_empty() || page > 1 => return Ok(result),
+				Ok(_) => {}
+				Err(err) => println!("[{}] catalog API failed: {:?}", C::NAME, err),
+			}
+		}
+		Self::fetch_html_listing(sort_type, page)
+	}
+
+	/// Request for the first page of a listing, used by the batched home
+	/// screen. Returns the request and its URL.
+	fn first_page_request(sort_type: &str) -> Result<(Request, String)> {
+		if C::USE_CATALOG_API {
+			let url = Self::catalog_api_url(sort_type, 1, None);
+			Ok((Self::build_api_request(&url)?, url))
+		} else {
+			let url = Self::listing_url(sort_type, 1);
+			Ok((Self::build_request(&url)?, url))
+		}
+	}
+
+	fn parse_first_page(response: Response, url: &str) -> Result<Vec<Manga>> {
+		if C::USE_CATALOG_API {
+			Self::parse_api_response(response, url).map(|r| r.entries)
+		} else {
+			Self::parse_html_response(response, url).map(|doc| Self::parse_listing(&doc).entries)
+		}
 	}
 }
 
@@ -203,7 +290,7 @@ impl<C: Config> Source for Grouple<C> {
 				encode_uri_component(q.as_str())
 			)
 		} else {
-			format!("{base}/list?sortType=popularity&offset={offset}")
+			return Self::fetch_listing("popularity", page);
 		};
 		let doc = Self::fetch_html(&url)?;
 		Ok(Self::parse_listing(&doc))
@@ -320,25 +407,28 @@ impl<C: Config> Home for Grouple<C> {
 		let mut batch1 = Vec::with_capacity(sorts.len());
 		let mut urls = Vec::with_capacity(sorts.len());
 		for sort in sorts {
-			let url = Self::listing_url(sort, 1);
-			batch1.push(Self::build_request(&url)?);
+			let (req, url) = Self::first_page_request(sort)?;
+			batch1.push(req);
 			urls.push(url);
 		}
 
 		let mut responses = Request::send_all(batch1).into_iter();
-		let popular = match responses.next() {
-			Some(Ok(resp)) => Self::parse_html_response(resp, &urls[0])
-				.map(|doc| Self::parse_listing(&doc).entries)?,
+		let mut popular = match responses.next() {
+			Some(Ok(resp)) => Self::parse_first_page(resp, &urls[0]).unwrap_or_default(),
 			Some(Err(err)) => return Err(err.into()),
 			None => return Err(error!("{}: empty listing response", C::NAME)),
 		};
+		if popular.is_empty() {
+			// Batched request failed or the API was unavailable: retry with
+			// the regular listing path (it falls back to the HTML catalog).
+			popular = Self::fetch_listing("popularity", 1)?.entries;
+		}
 
 		let parse_optional = |item: Option<core::result::Result<Response, aidoku::imports::net::RequestError>>,
 		                      url: &str|
 		 -> Vec<Manga> {
 			item.and_then(|res| res.ok())
-				.and_then(|resp| Self::parse_html_response(resp, url).ok())
-				.map(|doc| Self::parse_listing(&doc).entries)
+				.and_then(|resp| Self::parse_first_page(resp, url).ok())
 				.unwrap_or_default()
 		};
 

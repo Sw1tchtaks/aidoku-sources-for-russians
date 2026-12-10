@@ -160,7 +160,9 @@ fn fill_modern(doc: &Document, manga: &mut Manga) {
 
 	// tags
 	let mut tags: Vec<String> = Vec::new();
-	if let Some(items) = doc.select(".cr-tags .cr-tags__item") {
+	// `.creation-element-tags__item` is the late-2026 layout, `.cr-tags__item`
+	// the earlier one. Tag links put the name in their last <span>.
+	if let Some(items) = doc.select(".cr-tags .cr-tags__item, .cr-hero .creation-element-tags__item") {
 		for tag in items {
 			if let Some(span) = tag.select("span").and_then(|list| list.last()) {
 				if let Some(text) = span.text() {
@@ -179,7 +181,15 @@ fn fill_modern(doc: &Document, manga: &mut Manga) {
 	// description
 	manga.description = doc
 		.select_first(".cr-description__content")
-		.and_then(|e| e.text());
+		.or_else(|| doc.select_first("div[itemprop=description]"))
+		.and_then(|e| e.text())
+		.map(|s| s.trim().to_string())
+		.filter(|s| !s.is_empty())
+		.or_else(|| {
+			doc.select_first("meta[itemprop=description]")
+				.and_then(|e| e.attr("content"))
+				.filter(|s| !s.trim().is_empty())
+		});
 
 	// cover
 	if manga.cover.is_none() {
@@ -197,15 +207,15 @@ fn fill_modern(doc: &Document, manga: &mut Manga) {
 	// status
 	let mut release = String::new();
 	let mut translation = String::new();
-	if let Some(items) = doc.select(".cr-info-details__item") {
+	if let Some(items) = doc.select(".cr-info-details__item, .cr-info-details-item") {
 		for item in items {
 			let title = item
-				.select_first(".cr-info-details__title")
+				.select_first(".cr-info-details__title, .cr-info-details-item__title")
 				.and_then(|e| e.text())
 				.unwrap_or_default()
 				.to_lowercase();
 			let value = item
-				.select_first(".cr-info-details__content")
+				.select_first(".cr-info-details__content, .cr-info-details-item__content")
 				.and_then(|e| e.text())
 				.unwrap_or_default()
 				.to_lowercase();
