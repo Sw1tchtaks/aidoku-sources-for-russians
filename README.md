@@ -6,10 +6,16 @@
 
 ## Установка
 
-Нажмите кнопку выше или добавьте список вручную: `Настройки` → `Список источников` → `+`.
+Нажмите кнопку выше — на странице есть кнопки для добавления сразу двух списков: этого и [Aidoku Community Sources](https://github.com/Aidoku-Community/sources) (MangaLib, ReManga, Desu и другие). Aidoku принимает по одному списку за раз, поэтому кнопка «Добавить оба списка» работает в два нажатия.
+
+Или добавьте списки вручную: `Настройки` → `Список источников` → `+`.
 
 ```text
 https://sw1tchtaks.github.io/aidoku-sources-for-russians/index.min.json
+```
+
+```text
+https://aidoku-community.github.io/sources/index.min.json
 ```
 
 После установки списка выберите и установите нужные источники в Aidoku. Новые версии публикуются по тому же адресу автоматически.
@@ -22,7 +28,7 @@ https://sw1tchtaks.github.io/aidoku-sources-for-russians/index.min.json
 | [Senkuro](sources/ru.senkuro/) | [senkuro.com](https://senkuro.com) | v17 | работает | манга, манхва, маньхуа, комиксы |
 | [Senkognito](sources/ru.senkognito/) | [senkognito.com](https://senkognito.com) | v16 | работает | отдельный хентай-каталог Senkognito |
 | [ReadManga](sources/ru.readmanga/) | [a.zazaza.me](https://a.zazaza.me) | v10 | beta, вход через WebView | манга |
-| [InkStory](sources/ru.inkstory/) | [inkstory.net](https://inkstory.net) | v6 | работает | манга, манхва, маньхуа |
+| [InkStory](sources/ru.inkstory/) | [inkstory.net](https://inkstory.net) | v7 | работает | манга, манхва, маньхуа |
 | [MangaBuff](sources/ru.mangabuff/) | [mangabuff.ru](https://mangabuff.ru) | v8 | работает | манга, манхва, маньхуа |
 | [Ranobes](sources/ru.ranobes/) | [ranobes.com](https://ranobes.com) | v8 | проверка браузера (WebView) | ранобэ |
 | [RanobeHub](sources/ru.ranobehub/) | [ranobehub.org](https://ranobehub.org) | v4 | работает | ранобэ |
