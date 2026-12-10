@@ -68,7 +68,7 @@ jobs:
         run: |
           mkdir -p public
           touch public/.nojekyll
-          aidoku build sources/*/package.aix --name "Aidoku Sources for Russians"
+          aidoku build sources/*/package.aix --name "Aidoku for Russians"
 
       - name: Copy landing page
         run: |
