@@ -18,31 +18,31 @@ https://sw1tchtaks.github.io/aidoku-sources-for-russians/index.min.json
 
 | Источник | Сайт | Версия | Статус | Содержимое |
 | --- | --- | :---: | --- | --- |
-| [AllHentai](sources/ru.allhentai/) | [20.allhen.online](https://20.allhen.online) | v7 | beta, вход через WebView | манга 18+ |
-| [Senkuro](sources/ru.senkuro/) | [senkuro.com](https://senkuro.com) | v16 | работает | манга, манхва, маньхуа, комиксы |
-| [Senkognito](sources/ru.senkognito/) | [senkognito.com](https://senkognito.com) | v15 | работает | отдельный хентай-каталог Senkognito |
-| [ReadManga](sources/ru.readmanga/) | [a.zazaza.me](https://a.zazaza.me) | v8 | beta, вход через WebView | манга |
-| [InkStory](sources/ru.inkstory/) | [inkstory.net](https://inkstory.net) | v2 | beta, вход через WebView | манга, манхва, маньхуа |
-| [MangaBuff](sources/ru.mangabuff/) | [mangabuff.ru](https://mangabuff.ru) | v6 | beta | манга, манхва, маньхуа |
-| [Ranobes](sources/ru.ranobes/) | [ranobes.com](https://ranobes.com) | v7 | ограничен Cloudflare | ранобэ |
-| [RanobeHub](sources/ru.ranobehub/) | [ranobehub.org](https://ranobehub.org) | v2 | beta | ранобэ |
-| [Ранобэ.рф](sources/ru.ranoberf/) | [ранобэ.рф](https://ранобэ.рф) | v4 | beta | ранобэ |
+| [AllHentai](sources/ru.allhentai/) | [20.allhen.online](https://20.allhen.online) | v9 | beta, вход через WebView | манга 18+ |
+| [Senkuro](sources/ru.senkuro/) | [senkuro.com](https://senkuro.com) | v17 | работает | манга, манхва, маньхуа, комиксы |
+| [Senkognito](sources/ru.senkognito/) | [senkognito.com](https://senkognito.com) | v16 | работает | отдельный хентай-каталог Senkognito |
+| [ReadManga](sources/ru.readmanga/) | [a.zazaza.me](https://a.zazaza.me) | v10 | beta, вход через WebView | манга |
+| [InkStory](sources/ru.inkstory/) | [inkstory.net](https://inkstory.net) | v6 | работает | манга, манхва, маньхуа |
+| [MangaBuff](sources/ru.mangabuff/) | [mangabuff.ru](https://mangabuff.ru) | v8 | работает | манга, манхва, маньхуа |
+| [Ranobes](sources/ru.ranobes/) | [ranobes.com](https://ranobes.com) | v8 | проверка браузера (WebView) | ранобэ |
+| [RanobeHub](sources/ru.ranobehub/) | [ranobehub.org](https://ranobehub.org) | v4 | работает | ранобэ |
+| [Ранобэ.рф](sources/ru.ranoberf/) | [ранобе.рф](https://xn--80acm4afj.xn--p1ai) | v5 | работает | ранобэ |
 
 ## Россия и VPN
 
-Проверено 3 августа 2026 года через два узла в России, а также узлы в Германии и США. Проверялись рабочие страницы каталога или API, а не только DNS.
+Проверено 30 ноября 2026 года. Проверялись рабочие страницы каталога, поиск, главы и изображения/тексты.
 
 | Источник | Россия | Вне России / VPN | Что выбрать |
 | --- | --- | --- | --- |
-| AllHentai | `20.allhen.online` | тот же домен | менять адрес вручную только при официальном переезде |
+| AllHentai | `20.allhen.online` | тот же домен | менять адрес вручную только при официальном переезде; часть скрытых/удалённых глав требует вход в аккаунт |
 | Senkuro | `api.senkuro.me` | `api.senkuro.com` | источник автоматически пробует оба API |
 | Senkognito | `api.senkognito.com`, резерв `api.senkuro.com` | те же адреса | отдельного рабочего `.me` API нет; оба адреса используют `App-Id` Senkognito |
-| ReadManga | `a.zazaza.me` | `a.zazaza.me` или `readmanga.me` | старые `readmanga.live` и `readmanga.ru` удалены как нерабочие |
-| InkStory | `inkstory.net` + `api.inkstory.net` | те же домены | региональное зеркало не требуется |
+| ReadManga | `a.zazaza.me` | `a.zazaza.me` или `readmanga.me` | `a.zazaza.me` работает по умолчанию; удалённые/скрытые главы могут требовать вход или иметь отказ 404 со стороны сайта |
+| InkStory | `inkstory.net` + `api.inuko.me` | те же домены | региональное зеркало не требуется |
 | MangaBuff | `mangabuff.ru`, резервные `wss` | `mangabuff.ru` | `wss` извне часто возвращают `403` и работают медленнее |
-| Ranobes | `ranobes.com` | тот же домен | сайт доступен, но Cloudflare может показать проверку вместо каталога |
+| Ranobes | `ranobes.com` | тот же домен | сайт включает однократную проверку браузера (`HTTP 429` / `vb_gate`); пройдите проверку в Настройки → Ranobes → «Пройти проверку в WebView» или вставьте Cookies |
 | RanobeHub | `ranobehub.org` | тот же домен | региональное зеркало не требуется |
-| Ранобэ.рф | `ранобэ.рф` | тот же домен | региональное зеркало не требуется |
+| Ранобэ.рф | `ранобе.рф` (`xn--80acm4afj.xn--p1ai`) | тот же домен | официальное зеркало `ранобе.рф` активно, старый `ранобэ.рф` не резолвится по DNS (доступен в настройках и как fallback) |
 
 Результат может отличаться у конкретного провайдера или VPN. Выбор домена и авторизация находятся в настройках соответствующего источника.
 

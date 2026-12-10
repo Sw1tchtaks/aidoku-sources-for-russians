@@ -206,10 +206,23 @@ impl<C: Config> Source for SenkuroEngine<C> {
 			.map(|q| q.trim().to_string())
 			.filter(|q| !q.is_empty());
 
+		if let Some(q) = trimmed_query {
+			return Self::fetch_tachiyomi_search(
+				q,
+				page,
+				kind,
+				status,
+				translation_status,
+				label,
+				format,
+				rating,
+			);
+		}
+
 		let vars = MangaCatalogVariables {
 			first: PAGE_SIZE,
 			after: None,
-			search: trimmed_query,
+			search: None,
 			kind: kind.into_option(),
 			format: format.into_option(),
 			status: status.into_option(),
@@ -382,6 +395,46 @@ impl<C: Config> SenkuroEngine<C> {
 			order_direction: "DESC",
 		};
 		Self::fetch_web_catalog(vars, page)
+	}
+
+	fn fetch_tachiyomi_search(
+		query: String,
+		page: i32,
+		kind: FiltersDto,
+		status: FiltersDto,
+		translation_status: FiltersDto,
+		label: FiltersDto,
+		format: FiltersDto,
+		rating: FiltersDto,
+	) -> Result<MangaPageResult> {
+		let offset = (page.max(1) - 1) * PAGE_SIZE;
+		let body = serde_json::to_vec(&GqlRequest {
+			query: MANGAS_QUERY,
+			variables: MangasVariables {
+				search: Some(query),
+				kind: kind.into_option(),
+				status: status.into_option(),
+				translation_status: translation_status.into_option(),
+				label: label.into_option(),
+				format: format.into_option(),
+				rating: rating.into_option(),
+				offset: Some(offset),
+			},
+		})
+		.map_err(|e| error!("encode search: {e}"))?;
+		let data: MangasData = post_graphql::<C, MangasData>("searchTachiyomiManga", &body)?;
+		let entries: Vec<Manga> = data
+			.manga_tachiyomi_search
+			.unwrap_or_default()
+			.mangas
+			.into_iter()
+			.map(|m| m.into_manga(C::BASE_URL))
+			.collect();
+		let has_next_page = entries.len() >= PAGE_SIZE as usize;
+		Ok(MangaPageResult {
+			entries,
+			has_next_page,
+		})
 	}
 
 	fn fetch_web_catalog(
@@ -933,8 +986,8 @@ impl<C: Config> ImageRequestProvider for SenkuroEngine<C> {
 	fn get_image_request(&self, url: String, _context: Option<PageContext>) -> Result<Request> {
 		let req = Request::get(url)?
 			.header(
-				"User-Agent",
-				"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+				"Accept",
+				"image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
 			)
 			.header("Referer", C::BASE_URL);
 		Ok(req)
@@ -970,10 +1023,6 @@ fn post_graphql_at<C: Config, T: DeserializeOwned>(
 		.header("App-Id", C::APP_ID)
 		.header("Origin", C::BASE_URL)
 		.header("Referer", C::BASE_URL)
-		.header(
-			"User-Agent",
-			"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-		)
 		.body(body)
 		.send()?;
 

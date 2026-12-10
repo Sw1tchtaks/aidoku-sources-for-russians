@@ -1,8 +1,34 @@
 [
 	{
 		"type": "group",
+		"title": "Аккаунт / Проверка браузера",
+		"footer": "Ranobes может требовать однократную проверку браузера (HTTP 429 / vb_gate или Cloudflare). Откройте «Пройти проверку в WebView», дождитесь загрузки каталога и закройте окно, либо вставьте Cookies из браузера.",
+		"items": [
+			{
+				"type": "login",
+				"key": "login",
+				"notification": "cookies.changed",
+				"method": "web",
+				"url": "https://ranobes.com/ranobe/",
+				"title": "Пройти проверку в WebView",
+				"refreshes": ["listings", "content"]
+			},
+			{
+				"type": "text",
+				"key": "manualCookies",
+				"title": "Cookies из браузера",
+				"subtitle": "DevTools → Network → любой запрос на ranobes.com → заголовок Cookie",
+				"default": "",
+				"keyboardType": 0,
+				"autocorrectionDisabled": true,
+				"refreshes": ["listings", "content"]
+			}
+		]
+	},
+	{
+		"type": "group",
 		"title": "Настройки",
-		"footer": "Зеркало можно сменить, если основное возвращает 5xx или CAPTCHA. Дефолт — ranobes.com.",
+		"footer": "Зеркало можно сменить, если основное возвращает 5xx или блокируется провайдером. Дефолт — ranobes.com.",
 		"items": [
 			{
 				"type": "text",

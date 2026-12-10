@@ -2,7 +2,7 @@
 	"info": {
 		"id": "ru.allhentai",
 		"name": "AllHentai",
-		"version": 7,
+		"version": 9,
 		"url": "https://20.allhen.online",
 		"contentRating": 2,
 		"languages": ["ru"]
@@ -10,6 +10,7 @@
 	"listings": [
 		{"id": "popular", "name": "Популярное"},
 		{"id": "latest", "name": "Последние обновления"},
-		{"id": "new", "name": "Новинки"}
+		{"id": "new", "name": "Новинки"},
+		{"id": "top", "name": "Лучшее за всё время"}
 	]
 }
