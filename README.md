@@ -4,18 +4,18 @@
 
 Русскоязычные источники манги и ранобэ для [Aidoku](https://aidoku.app)
 
-[![Добавить в Aidoku](https://img.shields.io/badge/%D0%94%D0%BE%D0%B1%D0%B0%D0%B2%D0%B8%D1%82%D1%8C%20%D0%B2-Aidoku-ff2d55?style=for-the-badge)](https://sw1tchtaks.github.io/aidoku-sources-for-russians/)
+[![Добавить в Aidoku](https://img.shields.io/badge/%D0%94%D0%BE%D0%B1%D0%B0%D0%B2%D0%B8%D1%82%D1%8C%20%D0%B2-Aidoku-ff2d55?style=for-the-badge)](https://shiniru02.github.io/aidoku-sources-for-russians/)
 
 </div>
 
 ## Установка
 
-Откройте [страницу установки](https://sw1tchtaks.github.io/aidoku-sources-for-russians/) на iPhone или iPad — она добавит этот список и [Aidoku Community](https://github.com/Aidoku-Community/sources) с MangaLib, ReManga и Desu.
+Откройте [страницу установки](https://shiniru02.github.io/aidoku-sources-for-russians/) на iPhone или iPad — она добавит этот список и [Aidoku Community](https://github.com/Aidoku-Community/sources) с MangaLib, ReManga и Desu.
 
 Вручную: **Настройки → Список источников → +**
 
 ```text
-https://sw1tchtaks.github.io/aidoku-sources-for-russians/index.min.json
+https://shiniru02.github.io/aidoku-sources-for-russians/index.min.json
 ```
 
 ## Источники
