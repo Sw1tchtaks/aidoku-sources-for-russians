@@ -1,0 +1,113 @@
+{
+  "name": "Aidoku for Russians",
+  "sources": [
+    {
+      "id": "ru.allhentai",
+      "name": "AllHentai",
+      "version": 9,
+      "iconURL": "icons/ru.allhentai-v9.png",
+      "downloadURL": "sources/ru.allhentai-v9.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 2,
+      "baseURL": "https://20.allhen.online"
+    },
+    {
+      "id": "ru.inkstory",
+      "name": "InkStory",
+      "version": 7,
+      "iconURL": "icons/ru.inkstory-v7.png",
+      "downloadURL": "sources/ru.inkstory-v7.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://inkstory.net"
+    },
+    {
+      "id": "ru.mangabuff",
+      "name": "MangaBuff",
+      "version": 8,
+      "iconURL": "icons/ru.mangabuff-v8.png",
+      "downloadURL": "sources/ru.mangabuff-v8.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://mangabuff.ru"
+    },
+    {
+      "id": "ru.ranobehub",
+      "name": "RanobeHub",
+      "version": 4,
+      "iconURL": "icons/ru.ranobehub-v4.png",
+      "downloadURL": "sources/ru.ranobehub-v4.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://ranobehub.org"
+    },
+    {
+      "id": "ru.ranoberf",
+      "name": "Ранобэ.рф",
+      "version": 5,
+      "iconURL": "icons/ru.ranoberf-v5.png",
+      "downloadURL": "sources/ru.ranoberf-v5.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://xn--80acm4afj.xn--p1ai"
+    },
+    {
+      "id": "ru.ranobes",
+      "name": "Ranobes",
+      "version": 8,
+      "iconURL": "icons/ru.ranobes-v8.png",
+      "downloadURL": "sources/ru.ranobes-v8.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://ranobes.com"
+    },
+    {
+      "id": "ru.readmanga",
+      "name": "ReadManga",
+      "version": 11,
+      "iconURL": "icons/ru.readmanga-v11.png",
+      "downloadURL": "sources/ru.readmanga-v11.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://a.zazaza.me"
+    },
+    {
+      "id": "ru.senkognito",
+      "name": "Senkognito",
+      "version": 16,
+      "iconURL": "icons/ru.senkognito-v16.png",
+      "downloadURL": "sources/ru.senkognito-v16.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 2,
+      "baseURL": "https://senkognito.com"
+    },
+    {
+      "id": "ru.senkuro",
+      "name": "Senkuro",
+      "version": 17,
+      "iconURL": "icons/ru.senkuro-v17.png",
+      "downloadURL": "sources/ru.senkuro-v17.aix",
+      "languages": [
+        "ru"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://senkuro.com"
+    }
+  ]
+}

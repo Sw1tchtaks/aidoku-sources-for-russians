@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="ru">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<title>Aidoku for Russians</title>
+		<meta name="description" content="Русскоязычные источники для Aidoku." />
+		<meta name="theme-color" content="#f6f5f3" media="(prefers-color-scheme: light)" />
+		<meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)" />
+		<style>
+			:root {
+				color-scheme: light dark;
+				--bg: #f6f5f3;
+				--card: #ffffff;
+				--text: #18181b;
+				--muted: #71717a;
+				--line: rgba(0, 0, 0, 0.08);
+				--accent: #ff2d55;
+				--ok: #16a34a;
+				font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+				-webkit-font-smoothing: antialiased;
+			}
+
+			@media (prefers-color-scheme: dark) {
+				:root {
+					--bg: #111113;
+					--card: #1c1c1f;
+					--text: #f4f4f5;
+					--muted: #a1a1aa;
+					--line: rgba(255, 255, 255, 0.08);
+					--ok: #4ade80;
+				}
+			}
+
+			* {
+				box-sizing: border-box;
+			}
+
+			body {
+				margin: 0;
+				min-height: 100vh;
+				min-height: 100dvh;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				padding: max(32px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
+				background: var(--bg);
+				color: var(--text);
+			}
+
+			main {
+				width: 100%;
+				max-width: 420px;
+				min-width: 0;
+			}
+
+			.mark {
+				width: 52px;
+				height: 52px;
+				border-radius: 14px;
+				display: grid;
+				place-items: center;
+				background: var(--accent);
+				color: #fff;
+				font-weight: 800;
+				font-size: 20px;
+				letter-spacing: -0.02em;
+				margin-bottom: 20px;
+			}
+
+			h1 {
+				font-size: 28px;
+				line-height: 1.15;
+				letter-spacing: -0.02em;
+				margin: 0 0 8px;
+			}
+
+			.lead {
+				font-size: 16px;
+				line-height: 1.45;
+				color: var(--muted);
+				margin: 0 0 28px;
+			}
+
+			.primary {
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				gap: 8px;
+				width: 100%;
+				min-height: 54px;
+				padding: 0 20px;
+				border-radius: 14px;
+				background: var(--accent);
+				color: #fff;
+				font-size: 17px;
+				font-weight: 650;
+				text-align: center;
+				text-decoration: none;
+				transition: transform 0.12s ease, opacity 0.12s ease;
+			}
+
+			.primary:active {
+				transform: scale(0.98);
+				opacity: 0.9;
+			}
+
+			.hint {
+				min-height: 20px;
+				font-size: 13px;
+				line-height: 1.45;
+				color: var(--muted);
+				text-align: center;
+				margin: 10px 0 28px;
+			}
+
+			.lists {
+				border-radius: 14px;
+				background: var(--card);
+				border: 1px solid var(--line);
+				overflow: hidden;
+			}
+
+			.list {
+				display: flex;
+				align-items: center;
+				gap: 12px;
+				padding: 14px 16px;
+				color: inherit;
+				text-decoration: none;
+			}
+
+			.list + .list {
+				border-top: 1px solid var(--line);
+			}
+
+			.num {
+				flex: none;
+				width: 24px;
+				height: 24px;
+				border-radius: 50%;
+				display: grid;
+				place-items: center;
+				font-size: 12px;
+				font-weight: 700;
+				background: var(--line);
+				color: var(--muted);
+			}
+
+			.list.done .num {
+				background: var(--ok);
+				color: #fff;
+			}
+
+			.body {
+				flex: 1;
+				min-width: 0;
+			}
+
+			.name {
+				display: block;
+				font-size: 15px;
+				font-weight: 600;
+			}
+
+			.url {
+				display: block;
+				font: 12px ui-monospace, "SF Mono", Menlo, monospace;
+				color: var(--muted);
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				margin-top: 2px;
+			}
+
+			.add {
+				flex: none;
+				font-size: 14px;
+				font-weight: 600;
+				color: var(--accent);
+			}
+
+			.foot {
+				font-size: 12px;
+				line-height: 1.5;
+				color: var(--muted);
+				text-align: center;
+				margin: 20px 0 0;
+			}
+
+			.foot a {
+				color: inherit;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<div class="mark" aria-hidden="true">Ru</div>
+			<h1>Aidoku for Russians</h1>
+			<p class="lead">Русскоязычные источники манги и ранобэ для Aidoku на iPhone и iPad.</p>
+
+			<a class="primary" id="add-both" href="aidoku://addSourceList?url=https://shiniru02.github.io/AidokuRU/index.min.json">Добавить оба списка</a>
+			<p class="hint" id="hint">Aidoku добавляет по одному списку — понадобится два нажатия.</p>
+
+			<div class="lists">
+				<a class="list" id="list-0" href="aidoku://addSourceList?url=https://shiniru02.github.io/AidokuRU/index.min.json">
+					<span class="num">1</span>
+					<span class="body">
+						<span class="name">Aidoku for Russians</span>
+						<span class="url">shiniru02.github.io/AidokuRU</span>
+					</span>
+					<span class="add">Добавить</span>
+				</a>
+				<a class="list" id="list-1" href="aidoku://addSourceList?url=https://aidoku-community.github.io/sources/index.min.json">
+					<span class="num">2</span>
+					<span class="body">
+						<span class="name">Aidoku Community</span>
+						<span class="url">aidoku-community.github.io/sources</span>
+					</span>
+					<span class="add">Добавить</span>
+				</a>
+			</div>
+
+			<p class="foot">
+				Вручную: Настройки → Список источников → +<br />
+				<a href="https://github.com/shiniru02/AidokuRU">GitHub</a>
+			</p>
+		</main>
+		<script>
+			(function () {
+				var lists = [
+					"https://shiniru02.github.io/AidokuRU/index.min.json",
+					"https://aidoku-community.github.io/sources/index.min.json",
+				];
+				var both = document.getElementById("add-both");
+				var hint = document.getElementById("hint");
+				var done = [false, false];
+
+				function update() {
+					done.forEach(function (d, i) {
+						document.getElementById("list-" + i).classList.toggle("done", d);
+						document.getElementById("list-" + i).querySelector(".num").textContent = d ? "✓" : i + 1;
+					});
+					var next = done.indexOf(false);
+					if (next === -1) {
+						both.textContent = "Готово";
+						both.removeAttribute("href");
+						hint.textContent = "Оба списка отправлены в Aidoku.";
+					} else if (done[0] || done[1]) {
+						both.href = "aidoku://addSourceList?url=" + lists[next];
+						both.textContent = next === 1 ? "Добавить Aidoku Community" : "Добавить Aidoku for Russians";
+						hint.textContent = "Шаг 2 из 2 — нажмите ещё раз.";
+					}
+				}
+
+				function mark(i) {
+					setTimeout(function () {
+						done[i] = true;
+						update();
+					}, 400);
+				}
+
+				both.addEventListener("click", function () {
+					var next = done.indexOf(false);
+					if (next !== -1) mark(next);
+				});
+				lists.forEach(function (_, i) {
+					document.getElementById("list-" + i).addEventListener("click", function () {
+						mark(i);
+					});
+				});
+			})();
+		</script>
+	</body>
+</html>
